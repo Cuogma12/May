@@ -1,0 +1,11 @@
+{
+  "name": "may-workspace",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix frontend ci && uv sync --project backend --extra dev",
+    "dev": "node tools/dev.mjs",
+    "build": "npm --prefix frontend run build",
+    "test": "npm --prefix frontend test && uv run --project backend pytest backend/tests -q",
+    "start": "uv run --project backend uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000"
+  }
+}

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: may-music
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: MAY_CACHE_DIR
+        value: /tmp/may-audio

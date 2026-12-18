@@ -1,0 +1,185 @@
+import asyncio
+import json
+import os
+import sys
+import time
+from dataclasses import replace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.core.errors import ServiceError
+from app.main import create_app
+from app.modules.music import MusicService
+from app.shared.process import run_process
+
+VIDEO = "n6Pnzi6r9NU"
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(cache_dir=tmp_path / "audio", static_dir=tmp_path / "static", password="", session_secret="test-secret")
+
+
+def test_session_authentication_and_audio_cookie(settings):
+    app = create_app(replace(settings, password="mật khẩu riêng"))
+    with TestClient(app) as client:
+        assert client.get("/api/session").json() == {"authenticated": False, "protected": True}
+        assert client.get("/api/search?q=Vu").status_code == 401
+        assert client.post("/api/session", json={"password": "sai"}).status_code == 401
+        assert client.post("/api/session", json={"password": "mật khẩu riêng"}).status_code == 200
+        assert client.get("/api/session").json()["authenticated"] is True
+        path = settings.cache_dir / f"{VIDEO}.mp3"
+        path.write_bytes(b"ID3audio-data")
+        assert client.get(f"/api/stream/{VIDEO}").status_code == 200
+        client.cookies.set("may_session", "tampered")
+        assert client.get("/api/session").json()["authenticated"] is False
+
+
+def test_login_rate_limit(settings):
+    with TestClient(create_app(replace(settings, password="private"))) as client:
+        for _ in range(5):
+            assert client.post("/api/session", json={"password": "wrong"}).status_code == 401
+        assert client.post("/api/session", json={"password": "wrong"}).status_code == 429
+
+
+def test_search_filters_live_long_and_invalid_items_and_caches(settings, monkeypatch):
+    calls = []
+
+    async def runner(arguments, timeout):
+        calls.append(arguments)
+        return json.dumps({"entries": [
+            {"id": VIDEO, "title": "Bước qua mùa cô đơn", "channel": "Vũ.", "duration": 343},
+            {"id": "aaaaaaaaaaa", "duration": 5000},
+            {"id": "bbbbbbbbbbb", "duration": 100, "live_status": "is_live"},
+            {"id": "not-valid", "duration": 100},
+            None,
+        ]})
+
+    monkeypatch.setattr("app.modules.music.run_process", runner)
+    with TestClient(create_app(settings)) as client:
+        result = client.get("/api/search", params={"q": "  Vũ   official  "})
+        assert result.status_code == 200
+        assert len(result.json()) == 1
+        assert result.json()[0]["artist"] == "Vũ."
+        assert result.json()[0]["artwork"] == f"https://i.ytimg.com/vi/{VIDEO}/hqdefault.jpg"
+        client.get("/api/search", params={"q": "Vũ official"})
+        assert len(calls) == 1
+        assert calls[0][-2:] == ["--", "ytsearch12:Vũ official"]
+        assert client.get("/api/search?q=a").status_code == 422
+        assert client.get("/api/search", params={"q": " " * 3}).status_code == 422
+
+
+def test_source_failure_is_a_user_facing_error(settings, monkeypatch):
+    async def fail(*_args):
+        raise ServiceError("Nguồn nhạc chưa phản hồi.", 504)
+
+    monkeypatch.setattr("app.modules.music.run_process", fail)
+    with TestClient(create_app(settings)) as client:
+        result = client.get("/api/search?q=Vu")
+        assert result.status_code == 504
+        assert result.json() == {"error": {"message": "Nguồn nhạc chưa phản hồi."}}
+
+
+def test_audio_supports_safari_head_and_byte_ranges(settings):
+    app = create_app(settings)
+    payload = b"ID3" + bytes(range(100))
+    (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(payload)
+    with TestClient(app) as client:
+        response = client.get(f"/api/stream/{VIDEO}", headers={"Range": "bytes=0-9"})
+        assert response.status_code == 206
+        assert response.content == payload[:10]
+        assert response.headers["content-range"] == "bytes 0-9/103"
+        assert response.headers["accept-ranges"] == "bytes"
+        assert response.headers["content-type"].startswith("audio/mpeg")
+        assert client.get(f"/api/stream/{VIDEO}", headers={"Range": "bytes=-5"}).content == payload[-5:]
+        assert client.get(f"/api/stream/{VIDEO}", headers={"Range": "bytes=999-"}).status_code == 416
+        head = client.head(f"/api/stream/{VIDEO}")
+        assert head.status_code == 200
+        assert head.content == b""
+        assert head.headers["content-length"] == str(len(payload))
+        assert client.get("/api/stream/not-an-id").status_code == 422
+
+
+def test_spa_fallback_never_exposes_api_or_parent_files(settings):
+    settings.static_dir.mkdir()
+    (settings.static_dir / "index.html").write_text("<h1>Mây</h1>", encoding="utf-8")
+    (settings.static_dir.parent / "private.txt").write_text("secret", encoding="utf-8")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/library").status_code == 200
+        assert client.get("/api/missing").status_code == 404
+        assert client.get("/missing.js").status_code == 404
+        assert "secret" not in client.get("/%2e%2e/private.txt").text
+
+
+def test_concurrent_requests_download_once(settings, monkeypatch):
+    calls = []
+
+    async def runner(arguments, timeout):
+        calls.append(arguments)
+        await asyncio.sleep(.01)
+        (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(b"ID3audio")
+        return ""
+
+    monkeypatch.setattr("app.modules.music.run_process", runner)
+
+    async def scenario():
+        service = MusicService(settings)
+        result = await asyncio.gather(service.audio(VIDEO), service.audio(VIDEO))
+        assert result[0] == result[1]
+        assert len(calls) == 1
+        assert calls[0][-1] == f"https://www.youtube.com/watch?v={VIDEO}"
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_download_failure_cleans_files_and_can_retry(settings, monkeypatch):
+    count = 0
+
+    async def runner(arguments, timeout):
+        nonlocal count
+        count += 1
+        if count == 1:
+            (settings.cache_dir / f"{VIDEO}.webm").write_bytes(b"incomplete")
+            raise ServiceError("Unavailable")
+        (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(b"ID3audio")
+        return ""
+
+    monkeypatch.setattr("app.modules.music.run_process", runner)
+
+    async def scenario():
+        service = MusicService(settings)
+        with pytest.raises(ServiceError):
+            await service.audio(VIDEO)
+        assert not list(settings.cache_dir.iterdir())
+        assert (await service.audio(VIDEO)).exists()
+        assert count == 2
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_cache_prunes_expired_files_and_enforces_budget(settings):
+    service = MusicService(replace(settings, cache_bytes=20))
+    old = settings.cache_dir / "aaaaaaaaaaa.mp3"
+    recent = settings.cache_dir / "bbbbbbbbbbb.mp3"
+    old.write_bytes(b"a" * 15)
+    recent.write_bytes(b"b" * 15)
+    os.utime(old, (time.time() - 100, time.time() - 100))
+    service.prune(keep=recent)
+    assert not old.exists()
+    assert recent.exists()
+
+
+def test_subprocess_errors_do_not_return_raw_stderr():
+    with pytest.raises(ServiceError) as caught:
+        asyncio.run(run_process([sys.executable, "-c", "import sys; sys.stderr.write('SECRET_INTERNAL_PATH'); sys.exit(1)"], 5))
+    assert "SECRET_INTERNAL_PATH" not in caught.value.message
+
+
+def test_subprocess_timeout_terminates_owned_process():
+    with pytest.raises(ServiceError) as caught:
+        asyncio.run(run_process([sys.executable, "-c", "import time; time.sleep(20)"], .05))
+    assert caught.value.status == 504
