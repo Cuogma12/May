@@ -20,7 +20,7 @@ Không in giá trị ra terminal/chat hoặc lưu trong Git. Backend giải mã 
 
 ## Thêm vào service thử nghiệm bằng Secret File (cách khác)
 
-Service **may-music-oregon-test** đang tạm dừng. Dùng [Environment của service Oregon](https://dashboard.render.com/web/srv-dcif3d5bedkc73elsnr0/env), không sửa service chính Singapore.
+Service thử nghiệm: **may-music-oregon-test**. Dùng [Environment của service Oregon](https://dashboard.render.com/web/srv-dcif3d5bedkc73elsnr0/env), không sửa service chính Singapore. Cách Secret File bên dưới là phương án khác; phép thử thành công hiện dùng biến môi trường base64.
 
 1. Trong **Secret Files**, chọn **Add file**.
 2. File name: `youtube-cookies.txt`.
@@ -49,4 +49,12 @@ MAY_YOUTUBE_PLAYER_CLIENTS=web_safari
 
 30 test backend đã qua trên máy phát triển, gồm cookie giả: bản sao không chứa cookie website khác, file gốc giữ nguyên, xóa bản tạm sau thành công/lỗi/hủy, cấu hình thiếu/hỏng bị từ chối và không đưa nội dung ra thông báo/log/warning. Kiểm tra thêm nguồn base64, giới hạn kích thước, lỗi hai nguồn cùng bật và che giá trị trong repr cấu hình. Không sử dụng tài khoản thật trong test tự động.
 
-Chưa xác nhận phát được trên Render với tài khoản; ghi kết quả phép thử thực tế sau khi deploy.
+## Kết quả Render ngày 2026-12-18
+
+- Người dùng cho phép chuyển file cookie cục bộ của họ vào cấu hình service Oregon. File gốc nằm trong danh sách Git bỏ qua cục bộ; không đưa giá trị vào repo/chat/log. Không cần người dùng tự dán Secret File.
+- Bản `bc88318`, deploy `dep-dcift7mgekts73etmm3g`: dùng biến môi trường cookie base64, PO Token script và client `web_safari`. Cấu hình file-path để trống. Không thay cấu hình service chính Singapore.
+- Health 200, đăng nhập app thành công, tìm kiếm Vũ trả 11 kết quả.
+- Bài `n6Pnzi6r9NU`: audio MP3 3.262.780 byte, request Range trả 206; Range ở giữa file trả đúng 512 byte.
+- Chrome headless phát thật thành công, thời lượng 342,84263 giây; tua bằng slider giao diện tới giây 171 và tiếp tục phát.
+- Giữ service Oregon hoạt động tại https://may-music-oregon-test.onrender.com để người dùng kiểm tra. URL khác service chính nên IndexedDB/playlist của hai origin độc lập.
+- Đây là bằng chứng một bài phát/tua được trên Oregon ở thời điểm thử, không chứng minh mọi bài, độ ổn định lâu dài hoặc iPhone Safari phát nền/khóa màn hình. Lượt chuẩn bị audio đầu tiên mất hơn một phút; bài đã cache phát nhanh hơn. Cookie có thể hết hiệu lực hoặc bị thu hồi.

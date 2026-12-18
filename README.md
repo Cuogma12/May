@@ -96,7 +96,7 @@ Có [cấu hình PO Token thử nghiệm](docs/PO_TOKEN.md), mặc định chưa
 ## Giới hạn bản đầu
 
 - Backend cần lấy và chuyển xong MP3 trước khi bắt đầu bài chưa cache, nên lần phát đầu có thể chờ vài giây hoặc lâu hơn tùy nguồn. Cache tạm tối đa 256 MiB, bài tối đa 30 phút/48 MiB, một tiến trình tải/chuyển âm thanh tại một thời điểm.
-- Nguồn YouTube không chính thức có thể đổi cơ chế hoặc chặn IP máy chủ; tìm thấy bài không đảm bảo luôn phát được. Không hỗ trợ live hoặc DRM. Có cấu hình cookie đăng nhập thử nghiệm, chưa xác nhận phát được trên Render.
+- Nguồn YouTube không chính thức có thể đổi cơ chế hoặc chặn IP máy chủ; tìm thấy bài không đảm bảo luôn phát được. Không hỗ trợ live hoặc DRM. Cấu hình cookie + PO Token đã phát/tua được một bài trên Render Oregon; xem [kết quả và giới hạn](docs/YOUTUBE_COOKIES.md).
 - Đã kiểm tra phát thật trên Chrome headless và byte ranges. **Khóa màn hình, tự chuyển bài khi khóa và Bluetooth trên iPhone thật chưa được xác nhận.** Media Session không tự bảo đảm phát nền.
 - Render Free ngủ khi không có request và có giới hạn lưu lượng; cache mất khi restart. Đã Docker build/deploy lên [may-music.onrender.com](https://may-music.onrender.com), nhưng lượt lấy âm thanh mẫu đầu tiên trên cloud trả 502. Đăng nhập/search hoạt động; chưa xác nhận nghe được trên Render.
 - Có thể thêm lên Home Screen nhưng chưa cache app/nhạc offline bằng service worker.
