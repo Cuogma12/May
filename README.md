@@ -92,7 +92,7 @@ Xem [kịch bản kiểm thử](docs/TESTING.md), [kiến trúc](docs/ARCHITECTU
 - Backend cần lấy và chuyển xong MP3 trước khi bắt đầu bài chưa cache, nên lần phát đầu có thể chờ vài giây hoặc lâu hơn tùy nguồn. Cache tạm tối đa 256 MiB, bài tối đa 30 phút/48 MiB, một tiến trình tải/chuyển âm thanh tại một thời điểm.
 - Nguồn YouTube không chính thức có thể đổi cơ chế hoặc chặn IP máy chủ; tìm thấy bài không đảm bảo luôn phát được. Không hỗ trợ live, DRM hay nhạc yêu cầu đăng nhập.
 - Đã kiểm tra phát thật trên Chrome headless và byte ranges. **Khóa màn hình, tự chuyển bài khi khóa và Bluetooth trên iPhone thật chưa được xác nhận.** Media Session không tự bảo đảm phát nền.
-- Render Free ngủ khi không có request và có giới hạn lưu lượng; cache mất khi restart. Chưa deploy hoặc xác minh Docker build trong session phát triển này.
+- Render Free ngủ khi không có request và có giới hạn lưu lượng; cache mất khi restart. Đã Docker build/deploy lên [may-music.onrender.com](https://may-music.onrender.com), nhưng lượt lấy âm thanh mẫu đầu tiên trên cloud trả 502. Đăng nhập/search hoạt động; chưa xác nhận nghe được trên Render.
 - Có thể thêm lên Home Screen nhưng chưa cache app/nhạc offline bằng service worker.
 
 Ảnh bìa minh họa của playlist trống lấy từ Unsplash; khi thêm bài sẽ dùng thumbnail bài thật. Nguồn và vai trò của asset ghi ở [ASSETS.md](docs/ASSETS.md). Không đóng gói file nhạc trong repository.

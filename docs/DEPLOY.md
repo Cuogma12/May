@@ -1,6 +1,17 @@
 # Deploy một dịch vụ trên Render
 
-Cấu hình đã chuẩn bị, chưa tạo service hoặc deploy tự động. Render Free dùng để thử cá nhân; có cold start, quota băng thông và khả năng nguồn chặn IP cloud.
+Đã tạo service `may-music` trên Render Free, vùng Singapore, bằng Render MCP (direct creation).
+
+- App: https://may-music.onrender.com
+- Dashboard: https://dashboard.render.com/web/srv-dcieh1jl550s738mm78g
+- Mật khẩu nằm trong biến `APP_PASSWORD` ở mục Environment. Không ghi giá trị vào Git, log hoặc tài liệu.
+- `SESSION_SECRET` đã được cấu hình riêng, cookie Secure trên HTTPS.
+- Docker build và health check đã qua. Kiểm tra public API bị chặn khi chưa đăng nhập, đăng nhập đúng hoạt động và search trả kết quả.
+- Lượt lấy âm thanh YouTube thực tế đầu tiên từ Render trả `502`; chưa xác nhận nghe được trên cloud. Phát thật ở máy local đã qua. Không xem trạng thái deploy live là bằng chứng nguồn nhạc hoạt động.
+
+Service hiện tạo trực tiếp, không do Blueprint quản lý. `render.yaml` bên dưới là cấu hình để tái tạo, không tạo Blueprint mới vào cùng service nếu chưa chủ động chọn cơ chế quản lý.
+
+Render Free dùng để thử cá nhân; có cold start, quota băng thông và khả năng nguồn chặn IP cloud.
 
 ## Qua Render Blueprint
 

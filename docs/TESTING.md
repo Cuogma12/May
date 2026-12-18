@@ -2,7 +2,7 @@
 
 ## Kiểm tra tự động
 
-- Backend: 11 ca — session/cookie, rate limit, lọc/cache search, lỗi nguồn, HEAD/Range/suffix range/416, static path, đồng bộ download, cleanup và retry, giới hạn cache, ẩn stderr, timeout process.
+- Backend: 16 ca — session/cookie, rate limit, lọc/cache search, lỗi nguồn, HEAD/Range/suffix range/416, static path, đồng bộ download, cleanup và retry, giới hạn cache, ẩn stderr, timeout process, phân biệt lỗi upstream mà không lộ thông tin nhạy cảm.
 - FE unit: 7 ca — cuối hàng chờ, repeat-one/all, shuffle, xóa item hàng chờ, import an toàn và Unicode, format thời gian.
 - E2E Chrome headless mobile: 3 ca — tạo playlist/tìm/thêm bài/yêu thích/reload, một audio element xuyên navigation + tua + auto-next, lỗi nguồn + retry UI + không tràn ngang.
 - `npm run build`: TypeScript và production build.
@@ -16,7 +16,15 @@ E2E dùng âm thanh WAV fixture 4 giây và mock HTTP; không phải bằng ch�
 - Đã lấy MP3 thực tế, request `Range: bytes=0-1023` trả `206`, `audio/mpeg`, `Content-Range` đúng và 1.024 byte.
 - Tìm + lần tải/chuyển bài mẫu chưa cache mất khoảng 16 giây ở máy local trong lần đo này; không phải SLA.
 - Đã phát MP3 thật trên Chrome headless: audio ở trạng thái playing, duration khoảng 342,8 giây, currentTime tăng. Kiểm tra UI mobile/desktop không có JavaScript exception hoặc tràn ngang trong các màn đã chụp.
-- Docker daemon không chạy ở máy hiện tại, nên chưa kiểm chứng `docker build`. Đã kiểm tra build FE và chạy backend native.
+- Docker build trên Render đã thành công và service đã live; daemon local không chạy nên không build Docker local.
+
+## Kiểm tra Render sau deploy
+
+- HTTPS `/api/health` trả 200; FFmpeg và Node đều sẵn sàng.
+- Search không đăng nhập trả 401; đăng nhập bằng mật khẩu service trả 200.
+- Tìm kiếm từ Render trả 11 kết quả hợp lệ trong lần thử.
+- UI mobile 393×852 không có JavaScript exception hoặc tràn ngang trong phiên kiểm tra.
+- Request audio mẫu đầu tiên trả 502 từ nguồn. Chưa xác nhận phát nhạc thành công trên Render và chưa xác định chính xác cơ chế upstream từ chối ở bản deploy đầu.
 
 ## Bắt buộc thử trên iPhone thật
 
