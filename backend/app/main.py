@@ -82,8 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         access.require(request)
         access.limit(request, "stream", 180)
         file = await music.audio(video_id)
-        # MP3 + Content-Length + byte ranges allows Safari seeking and resuming.
-        return FileResponse(file, media_type="audio/mpeg")
+        # Complete AAC/M4A or MP3 files retain byte ranges for Safari seeking.
+        return FileResponse(file, media_type="audio/mp4" if file.suffix == ".m4a" else "audio/mpeg")
 
     @app.get("/{path:path}")
     async def frontend(path: str):

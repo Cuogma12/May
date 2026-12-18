@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 import shutil
 import sys
@@ -7,6 +8,7 @@ import time
 from importlib.metadata import PackageNotFoundError, version
 from collections import OrderedDict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pydantic import BaseModel
 
@@ -16,6 +18,7 @@ from app.core.youtube_cookies import youtube_cookie_arguments
 from app.shared.process import run_process
 
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+logger = logging.getLogger("uvicorn.error")
 
 
 class Track(BaseModel):
@@ -48,10 +51,12 @@ def audio_command(settings: Settings) -> list[str]:
     clients = settings.youtube_player_clients.split(",")
     if not clients or not all(client in {"mweb", "tv", "web_safari"} for client in clients):
         raise ServiceError("Cấu hình trình phát nguồn nhạc chưa hợp lệ.", 503)
+    if settings.youtube_pot_policy not in {"auto", "always"}:
+        raise ServiceError("Cấu hình xác minh nguồn nhạc chưa hợp lệ.", 503)
     command.remove("--no-warnings")  # Capture provider failures privately for diagnostics.
     return command + [
         "--verbose",
-        "--extractor-args", f"youtube:player_client={','.join(clients)};fetch_pot=always",
+        "--extractor-args", f"youtube:player_client={','.join(clients)};fetch_pot={settings.youtube_pot_policy}",
         "--extractor-args", f"youtubepot-bgutilscript:server_home={provider}",
     ]
 
@@ -93,7 +98,8 @@ class MusicService:
         return tracks
 
     def prune(self, keep: Path | None = None):
-        files = sorted(self.settings.cache_dir.glob("*.mp3"), key=lambda file: file.stat().st_mtime)
+        files = sorted((file for file in self.settings.cache_dir.iterdir() if file.is_file() and file.suffix in {".mp3", ".m4a"}),
+                       key=lambda file: file.stat().st_mtime)
         total = sum(file.stat().st_size for file in files)
         for file in files:
             stat = file.stat()
@@ -110,10 +116,13 @@ class MusicService:
     async def audio(self, video_id: str) -> Path:
         if not VIDEO_ID.fullmatch(video_id):
             raise ServiceError("Mã bài hát không hợp lệ.", 422)
-        target = self.settings.cache_dir / f"{video_id}.mp3"
-        if target.exists() and 0 < target.stat().st_size <= self.settings.max_file_bytes:
-            target.touch()
-            return target
+        if self.settings.audio_format not in {"mp3", "m4a"}:
+            raise ServiceError("Cấu hình định dạng âm thanh chưa hợp lệ.", 503)
+        target = self.settings.cache_dir / f"{video_id}.{self.settings.audio_format}"
+        for cached in (target, target.with_suffix(".mp3" if target.suffix == ".m4a" else ".m4a")):
+            if cached.exists() and 0 < cached.stat().st_size <= self.settings.max_file_bytes:
+                cached.touch()
+                return cached
         if video_id not in self.pending:
             if len(self.pending) >= 4:
                 raise ServiceError("Máy chủ đang xử lý vài bài nhạc. Thử lại sau một lát nhé.", 503)
@@ -130,20 +139,26 @@ class MusicService:
 
     async def _download(self, video_id: str, target: Path) -> Path:
         async with self.download_slots:
+            started = time.monotonic()
             self.prune()
             try:
-                with youtube_cookie_arguments(self.settings.youtube_cookie_file, self.settings.youtube_cookies_base64) as cookie_args:
-                    await run_process(audio_command(self.settings) + cookie_args + [
-                        "--no-playlist", "--max-filesize", str(self.settings.max_file_bytes),
-                        "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",
-                        "-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "5",
-                        "--no-progress", "--no-part", "--no-overwrites",
-                        "-o", str(self.settings.cache_dir / f"{video_id}.%(ext)s"),
-                        "--", f"https://www.youtube.com/watch?v={video_id}",
-                    ], self.settings.download_timeout)
-                if not target.exists() or not 0 < target.stat().st_size <= self.settings.max_file_bytes:
-                    raise ServiceError("Bài nhạc quá dài, quá lớn hoặc chưa tải được. Hãy thử bài khác.", 422)
+                with TemporaryDirectory(prefix=f".{video_id}-", dir=self.settings.cache_dir) as staging:
+                    staged = Path(staging) / target.name
+                    with youtube_cookie_arguments(self.settings.youtube_cookie_file, self.settings.youtube_cookies_base64) as cookie_args:
+                        await run_process(audio_command(self.settings) + cookie_args + [
+                            "--no-playlist", "--max-filesize", str(self.settings.max_file_bytes),
+                            "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",
+                            "-f", "bestaudio[ext=m4a]/bestaudio/best" if target.suffix == ".m4a" else "bestaudio/best",
+                            "--extract-audio", "--audio-format", target.suffix[1:], "--audio-quality", "5",
+                            "--no-progress", "--no-part", "--no-overwrites",
+                            "-o", str(Path(staging) / f"{video_id}.%(ext)s"),
+                            "--", f"https://www.youtube.com/watch?v={video_id}",
+                        ], self.settings.download_timeout)
+                    if not staged.exists() or not 0 < staged.stat().st_size <= self.settings.max_file_bytes:
+                        raise ServiceError("Bài nhạc quá dài, quá lớn hoặc chưa tải được. Hãy thử bài khác.", 422)
+                    staged.replace(target)
                 self.prune(keep=target)
+                logger.info("music_audio_ready format=%s elapsed_s=%.2f", target.suffix[1:], time.monotonic() - started)
                 return target
             except BaseException:
                 for file in self.settings.cache_dir.glob(f"{video_id}.*"):

@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from dataclasses import replace
 
 import pytest
@@ -18,9 +19,13 @@ from app.shared.process import run_process, source_error
 VIDEO = "n6Pnzi6r9NU"
 
 
+def output_file(arguments, extension="mp3"):
+    return Path(arguments[arguments.index("-o") + 1].replace("%(ext)s", extension))
+
+
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(cache_dir=tmp_path / "audio", static_dir=tmp_path / "static", password="", session_secret="test-secret")
+    return Settings(cache_dir=tmp_path / "audio", static_dir=tmp_path / "static", password="", session_secret="test-secret", audio_format="mp3")
 
 
 def test_session_authentication_and_audio_cookie(settings):
@@ -83,17 +88,18 @@ def test_source_failure_is_a_user_facing_error(settings, monkeypatch):
         assert result.json() == {"error": {"message": "Nguồn nhạc chưa phản hồi."}}
 
 
-def test_audio_supports_safari_head_and_byte_ranges(settings):
+@pytest.mark.parametrize("extension,mime", [("mp3", "audio/mpeg"), ("m4a", "audio/mp4")])
+def test_audio_supports_safari_head_and_byte_ranges(settings, extension, mime):
     app = create_app(settings)
     payload = b"ID3" + bytes(range(100))
-    (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(payload)
+    (settings.cache_dir / f"{VIDEO}.{extension}").write_bytes(payload)
     with TestClient(app) as client:
         response = client.get(f"/api/stream/{VIDEO}", headers={"Range": "bytes=0-9"})
         assert response.status_code == 206
         assert response.content == payload[:10]
         assert response.headers["content-range"] == "bytes 0-9/103"
         assert response.headers["accept-ranges"] == "bytes"
-        assert response.headers["content-type"].startswith("audio/mpeg")
+        assert response.headers["content-type"].startswith(mime)
         assert client.get(f"/api/stream/{VIDEO}", headers={"Range": "bytes=-5"}).content == payload[-5:]
         assert client.get(f"/api/stream/{VIDEO}", headers={"Range": "bytes=999-"}).status_code == 416
         head = client.head(f"/api/stream/{VIDEO}")
@@ -114,13 +120,16 @@ def test_spa_fallback_never_exposes_api_or_parent_files(settings):
         assert "secret" not in client.get("/%2e%2e/private.txt").text
 
 
-def test_concurrent_requests_download_once(settings, monkeypatch):
+@pytest.mark.parametrize("extension", ["mp3", "m4a"])
+def test_concurrent_requests_download_once(settings, monkeypatch, extension):
+    settings = replace(settings, audio_format=extension)
     calls = []
 
     async def runner(arguments, timeout):
         calls.append(arguments)
-        await asyncio.sleep(.01)
-        (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(b"ID3audio")
+        output_file(arguments, extension).write_bytes(b"audio-data")
+        assert not (settings.cache_dir / f"{VIDEO}.{extension}").exists()
+        await asyncio.sleep(.01)  # Another request must not receive the in-progress file.
         return ""
 
     monkeypatch.setattr("app.modules.music.run_process", runner)
@@ -130,6 +139,12 @@ def test_concurrent_requests_download_once(settings, monkeypatch):
         result = await asyncio.gather(service.audio(VIDEO), service.audio(VIDEO))
         assert result[0] == result[1]
         assert len(calls) == 1
+        assert result[0].suffix == f".{extension}"
+        assert result[0].read_bytes() == b"audio-data"
+        assert calls[0][calls[0].index("--audio-format") + 1] == extension
+        if extension == "m4a":
+            assert "bestaudio[ext=m4a]/bestaudio/best" in calls[0]
+        assert list(settings.cache_dir.iterdir()) == [result[0]]
         assert calls[0][-1] == f"https://www.youtube.com/watch?v={VIDEO}"
         await service.close()
 
@@ -143,9 +158,9 @@ def test_download_failure_cleans_files_and_can_retry(settings, monkeypatch):
         nonlocal count
         count += 1
         if count == 1:
-            (settings.cache_dir / f"{VIDEO}.webm").write_bytes(b"incomplete")
+            output_file(arguments, "webm").write_bytes(b"incomplete")
             raise ServiceError("Unavailable")
-        (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(b"ID3audio")
+        output_file(arguments).write_bytes(b"ID3audio")
         return ""
 
     monkeypatch.setattr("app.modules.music.run_process", runner)
@@ -165,7 +180,7 @@ def test_download_failure_cleans_files_and_can_retry(settings, monkeypatch):
 def test_cache_prunes_expired_files_and_enforces_budget(settings):
     service = MusicService(replace(settings, cache_bytes=20))
     old = settings.cache_dir / "aaaaaaaaaaa.mp3"
-    recent = settings.cache_dir / "bbbbbbbbbbb.mp3"
+    recent = settings.cache_dir / "bbbbbbbbbbb.m4a"
     old.write_bytes(b"a" * 15)
     recent.write_bytes(b"b" * 15)
     os.utime(old, (time.time() - 100, time.time() - 100))
@@ -226,7 +241,7 @@ def test_cookie_secret_uses_disposable_copy_and_preserves_original(settings, mon
             raise ServiceError("Unavailable")
         if outcome == "cancel":
             raise asyncio.CancelledError()
-        (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(b"ID3audio")
+        output_file(arguments).write_bytes(b"ID3audio")
         return ""
 
     monkeypatch.setattr("app.modules.music.run_process", runner)
@@ -298,7 +313,10 @@ def test_po_token_configuration_uses_compiled_script_and_rejects_injected_client
     monkeypatch.setattr("app.modules.music.shutil.which", lambda _name: "node")
     enabled = replace(settings, pot_provider_dir=str(provider), youtube_player_clients="mweb")
     command = audio_command(enabled)
-    assert "youtube:player_client=mweb;fetch_pot=always" in command
+    assert "youtube:player_client=mweb;fetch_pot=auto" in command
+    assert "youtube:player_client=mweb;fetch_pot=always" in audio_command(replace(enabled, youtube_pot_policy="always"))
+    with pytest.raises(ServiceError):
+        audio_command(replace(enabled, youtube_pot_policy="injected"))
     assert f"youtubepot-bgutilscript:server_home={provider.resolve()}" in command
     assert "--no-warnings" not in command
     with pytest.raises(ServiceError) as error:

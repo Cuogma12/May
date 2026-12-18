@@ -72,6 +72,8 @@ Copy `.env.example` thành `.env` nếu cần đặt mật khẩu local. Backend
 | `MAY_CACHE_DIR` | Thư mục cache âm thanh, mặc định `.cache/audio` theo working directory |
 | `MAY_POT_PROVIDER_DIR` | Tùy chọn thử PO Token, Docker dùng `/opt/bgutil/server`; để trống để tắt |
 | `MAY_YOUTUBE_PLAYER_CLIENTS` | Client thử nghiệm khi bật PO Token, mặc định `mweb` |
+| `MAY_YOUTUBE_POT_POLICY` | `auto` chỉ yêu cầu token khi cần, `always` để chẩn đoán |
+| `MAY_AUDIO_FORMAT` | `m4a` mặc định ưu tiên nguồn AAC/M4A, giữ được codec để tránh encode lại; `mp3` để quay về cách cũ |
 | `MAY_YOUTUBE_COOKIE_FILE` | Đường dẫn secret file cookie YouTube dạng Netscape, mặc định không dùng; xem [hướng dẫn](docs/YOUTUBE_COOKIES.md) |
 | `MAY_YOUTUBE_COOKIES_BASE64` | Nguồn cookie thay thế qua biến môi trường bí mật, không dùng đồng thời với đường dẫn file |
 
@@ -95,7 +97,7 @@ Có [cấu hình PO Token thử nghiệm](docs/PO_TOKEN.md), mặc định chưa
 
 ## Giới hạn bản đầu
 
-- Backend cần lấy và chuyển xong MP3 trước khi bắt đầu bài chưa cache, nên lần phát đầu có thể chờ vài giây hoặc lâu hơn tùy nguồn. Cache tạm tối đa 256 MiB, bài tối đa 30 phút/48 MiB, một tiến trình tải/chuyển âm thanh tại một thời điểm.
+- Backend vẫn cần tải xong file trước khi bắt đầu bài chưa cache. Ưu tiên nguồn AAC/M4A và tránh encode lại khi nguồn đã là AAC; nguồn khác có thể cần chuyển đổi. Cache tạm tối đa 256 MiB, bài tối đa 30 phút/48 MiB, một tiến trình tải/chuyển âm thanh tại một thời điểm. File chỉ xuất hiện trong cache sau khi tải/kiểm tra xong; MP3 cũ vẫn phát được.
 - Nguồn YouTube không chính thức có thể đổi cơ chế hoặc chặn IP máy chủ; tìm thấy bài không đảm bảo luôn phát được. Không hỗ trợ live hoặc DRM. Cấu hình cookie + PO Token đã phát/tua được một bài trên Render Oregon; xem [kết quả và giới hạn](docs/YOUTUBE_COOKIES.md).
 - Đã kiểm tra phát thật trên Chrome headless và byte ranges. **Khóa màn hình, tự chuyển bài khi khóa và Bluetooth trên iPhone thật chưa được xác nhận.** Media Session không tự bảo đảm phát nền.
 - Render Free ngủ khi không có request và có giới hạn lưu lượng; cache mất khi restart. Đã Docker build/deploy lên [may-music.onrender.com](https://may-music.onrender.com), nhưng lượt lấy âm thanh mẫu đầu tiên trên cloud trả 502. Đăng nhập/search hoạt động; chưa xác nhận nghe được trên Render.
