@@ -26,6 +26,20 @@ E2E dùng âm thanh WAV fixture 4 giây và mock HTTP; không phải bằng ch�
 - UI mobile 393×852 không có JavaScript exception hoặc tràn ngang trong phiên kiểm tra.
 - Request audio mẫu đầu tiên trả 502 từ nguồn. Chưa xác nhận phát nhạc thành công trên Render và chưa xác định chính xác cơ chế upstream từ chối ở bản deploy đầu.
 
+## Thử đổi vùng Render sang Oregon
+
+Đã tạo một service Free độc lập tại Oregon từ commit `02b677b`, cùng Docker image configuration và chính sách xác thực. Build/deploy live, health check, FFmpeg/Node, đăng nhập và search đều hoạt động.
+
+| Truy vấn | Video ID đã thử | Kết quả audio |
+| --- | --- | --- |
+| Vũ — Bước Qua Mùa Cô Đơn | `n6Pnzi6r9NU` | 502, `source_bot_verification` |
+| Sơn Tùng — Lạc Trôi | `Llw9Q6akRo4` | 502, `source_bot_verification` |
+| Đen — Lối Nhỏ | `KKc_RMln5UY` | 502, `source_bot_verification` |
+
+Kết quả: **0/3** lấy được audio. Chưa thể kiểm tra phát/tua trên Oregon do nguồn yêu cầu xác minh bot ngay ở bước lấy âm thanh. Đổi từ Singapore sang Oregon chưa giải quyết được lỗi trong phép thử này; không suy rộng rằng mọi cloud hoặc mọi IP đều sẽ thất bại.
+
+Service Oregon thử nghiệm đã tạm dừng để không tiếp tục dùng quota. Công cụ Render hiện không cung cấp thao tác xóa service; đây là tạm dừng, chưa phải xóa. Service chính Singapore vẫn giữ nguyên.
+
 ## Bắt buộc thử trên iPhone thật
 
 1. Mở Safari, tìm một bài, chạm phát. Xác nhận âm thanh thực, không chỉ icon đổi trạng thái.
