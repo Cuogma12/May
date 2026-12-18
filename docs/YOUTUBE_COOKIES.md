@@ -12,7 +12,13 @@
 
 Cookie là thông tin đăng nhập. Hướng dẫn xuất và giới hạn theo [yt-dlp Extractors](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Khi ngừng thử, xóa secret trên Render, xóa bản xuất và thu hồi phiên tài khoản tương ứng trong Google Account.
 
-## Thêm vào service thử nghiệm
+## Truyền bằng biến môi trường bí mật
+
+Khi công cụ triển khai không có chức năng tạo Secret File, có thể truyền nội dung Netscape qua `MAY_YOUTUBE_COOKIES_BASE64`. Đây là base64 của toàn bộ file, **không phải mã hóa bảo mật**, cần giữ bí mật tương đương cookie gốc. Để `MAY_YOUTUBE_COOKIE_FILE` trống khi dùng cách này; nếu cả hai có giá trị backend từ chối cấu hình.
+
+Không in giá trị ra terminal/chat hoặc lưu trong Git. Backend giải mã trong thư mục tạm có quyền hạn chế rồi dùng cùng bước lọc/kiểm tra như secret file. Xóa giá trị trên Render khi ngừng dùng. Cấu hình nằm trên service qua Render Dashboard/API, không khai báo giá trị bí mật trong Blueprint.
+
+## Thêm vào service thử nghiệm bằng Secret File (cách khác)
 
 Service **may-music-oregon-test** đang tạm dừng. Dùng [Environment của service Oregon](https://dashboard.render.com/web/srv-dcif3d5bedkc73elsnr0/env), không sửa service chính Singapore.
 
@@ -41,6 +47,6 @@ MAY_YOUTUBE_PLAYER_CLIENTS=web_safari
 
 ## Kiểm tra
 
-26 test backend đã qua trên máy phát triển, gồm cookie giả: bản sao không chứa cookie website khác, file gốc giữ nguyên, xóa bản tạm sau thành công/lỗi/hủy, cấu hình thiếu/hỏng bị từ chối và không đưa nội dung ra thông báo/log/warning. Không sử dụng tài khoản thật trong test tự động.
+30 test backend đã qua trên máy phát triển, gồm cookie giả: bản sao không chứa cookie website khác, file gốc giữ nguyên, xóa bản tạm sau thành công/lỗi/hủy, cấu hình thiếu/hỏng bị từ chối và không đưa nội dung ra thông báo/log/warning. Kiểm tra thêm nguồn base64, giới hạn kích thước, lỗi hai nguồn cùng bật và che giá trị trong repr cấu hình. Không sử dụng tài khoản thật trong test tự động.
 
-Đang chờ người dùng thêm secret riêng vào Render; chưa chạy thử nguồn thật với tài khoản.
+Chưa xác nhận phát được trên Render với tài khoản; ghi kết quả phép thử thực tế sau khi deploy.

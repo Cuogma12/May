@@ -73,6 +73,7 @@ Copy `.env.example` thành `.env` nếu cần đặt mật khẩu local. Backend
 | `MAY_POT_PROVIDER_DIR` | Tùy chọn thử PO Token, Docker dùng `/opt/bgutil/server`; để trống để tắt |
 | `MAY_YOUTUBE_PLAYER_CLIENTS` | Client thử nghiệm khi bật PO Token, mặc định `mweb` |
 | `MAY_YOUTUBE_COOKIE_FILE` | Đường dẫn secret file cookie YouTube dạng Netscape, mặc định không dùng; xem [hướng dẫn](docs/YOUTUBE_COOKIES.md) |
+| `MAY_YOUTUBE_COOKIES_BASE64` | Nguồn cookie thay thế qua biến môi trường bí mật, không dùng đồng thời với đường dẫn file |
 
 Không có tài khoản người dùng hay đồng bộ đám mây. Mỗi trình duyệt có thư viện riêng. Xóa website data có thể mất playlist; có chức năng xuất JSON để sao lưu.
 

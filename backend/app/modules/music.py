@@ -132,7 +132,7 @@ class MusicService:
         async with self.download_slots:
             self.prune()
             try:
-                with youtube_cookie_arguments(self.settings.youtube_cookie_file) as cookie_args:
+                with youtube_cookie_arguments(self.settings.youtube_cookie_file, self.settings.youtube_cookies_base64) as cookie_args:
                     await run_process(audio_command(self.settings) + cookie_args + [
                         "--no-playlist", "--max-filesize", str(self.settings.max_file_bytes),
                         "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",

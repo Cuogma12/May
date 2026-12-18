@@ -268,6 +268,28 @@ def test_no_cookie_configuration_is_optional():
         assert arguments == []
 
 
+def test_environment_cookie_secret_is_private_and_disposable(settings):
+    import base64
+    from pathlib import Path
+
+    raw = b"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tFAKE_ENV_ONLY\n"
+    encoded = base64.b64encode(raw).decode("ascii")
+    assert encoded not in repr(replace(settings, youtube_cookies_base64=encoded))
+    with youtube_cookie_arguments("", encoded) as arguments:
+        cookie = Path(arguments[1])
+        assert "FAKE_ENV_ONLY" in cookie.read_text(encoding="utf-8")
+    assert not cookie.parent.exists()
+
+
+@pytest.mark.parametrize("source,encoded", [("", "INVALID_SECRET!"), ("", "a" * 1400001), ("private", "AAAA")])
+def test_invalid_environment_cookie_is_rejected_without_disclosure(source, encoded):
+    with pytest.raises(ServiceError) as caught:
+        with youtube_cookie_arguments(source, encoded):
+            pytest.fail("Must reject invalid secret")
+    assert caught.value.status == 503
+    assert encoded not in caught.value.message
+
+
 def test_po_token_configuration_uses_compiled_script_and_rejects_injected_clients(settings, monkeypatch, tmp_path):
     provider = tmp_path / "provider"
     (provider / "build").mkdir(parents=True)

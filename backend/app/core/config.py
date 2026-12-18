@@ -17,6 +17,7 @@ class Settings:
     pot_provider_dir: str = field(default_factory=lambda: os.getenv("MAY_POT_PROVIDER_DIR", ""))
     youtube_player_clients: str = field(default_factory=lambda: os.getenv("MAY_YOUTUBE_PLAYER_CLIENTS", "mweb"))
     youtube_cookie_file: str = field(default_factory=lambda: os.getenv("MAY_YOUTUBE_COOKIE_FILE", ""))
+    youtube_cookies_base64: str = field(default_factory=lambda: os.getenv("MAY_YOUTUBE_COOKIES_BASE64", ""), repr=False)
     cache_bytes: int = 256 * 1024 * 1024
     max_file_bytes: int = 48 * 1024 * 1024
     cache_ttl: int = 6 * 60 * 60
