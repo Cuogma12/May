@@ -1,0 +1,46 @@
+# Thử cookie YouTube trên Render
+
+Đây là phép thử sau khi PO Token vẫn trả lỗi xác minh trên Oregon. Chưa xác nhận phát được trên cloud. Cookie không bảo đảm xử lý chặn IP; dùng tài khoản với yt-dlp có nguy cơ khóa tạm thời hoặc vĩnh viễn. Chỉ dùng tài khoản phụ do chính bạn quản lý, không dùng tài khoản chính.
+
+## Xuất cookie trên máy cá nhân
+
+1. Dùng Chrome trên máy tính. Chọn extension xuất Netscape cookie theo liên kết **Get cookies.txt LOCALLY** trong [FAQ chính thức của yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp). Cấp quyền chạy trong cửa sổ ẩn danh khi xuất; tránh nhầm extension khác tên gần giống.
+2. Mở một cửa sổ ẩn danh mới, đăng nhập tài khoản phụ tại YouTube.
+3. Trong chính tab đó, mở `https://www.youtube.com/robots.txt`, giữ đây là tab ẩn danh duy nhất.
+4. Xuất cookie của **youtube.com** dạng Netscape bằng extension, rồi đóng toàn bộ cửa sổ ẩn danh đó. Không mở lại phiên này. Không xuất toàn bộ cookie của mọi website.
+5. Giữ file ngoài repo. Không gửi cookie vào chat, ảnh chụp, ticket hoặc Git. Có thể tắt quyền ẩn danh/gỡ extension sau khi xuất.
+
+Cookie là thông tin đăng nhập. Hướng dẫn xuất và giới hạn theo [yt-dlp Extractors](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Khi ngừng thử, xóa secret trên Render, xóa bản xuất và thu hồi phiên tài khoản tương ứng trong Google Account.
+
+## Thêm vào service thử nghiệm
+
+Service **may-music-oregon-test** đang tạm dừng. Dùng [Environment của service Oregon](https://dashboard.render.com/web/srv-dcif3d5bedkc73elsnr0/env), không sửa service chính Singapore.
+
+1. Trong **Secret Files**, chọn **Add file**.
+2. File name: `youtube-cookies.txt`.
+3. Dán nội dung file vừa xuất vào **Contents**, chọn **Done**, rồi **Save only** nếu có lựa chọn. Không cần gửi nội dung cho người hỗ trợ.
+4. Báo đã thêm xong để tiếp tục resume, build bản code mới và thử một bài trước. Lưu secret hoặc HTTP health 200 chưa phải bằng chứng phát được nhạc.
+
+Cấu hình cho phép thử (lưu không deploy khi chưa có cookie):
+
+```dotenv
+MAY_YOUTUBE_COOKIE_FILE=/etc/secrets/youtube-cookies.txt
+MAY_POT_PROVIDER_DIR=/opt/bgutil/server
+MAY_YOUTUBE_PLAYER_CLIENTS=web_safari
+```
+
+Đường dẫn secret theo [Render Secret Files](https://render.com/docs/configure-environment-variables#secret-files). Docker user thuộc group 1000 để đọc secret theo [Render Docker Secrets](https://render.com/docs/docker-secrets#accessing-secret-files-at-runtime). Không đọc secret trong Docker build hoặc đưa nó vào image.
+
+## Cách backend sử dụng
+
+- Cookie chỉ áp dụng cho tải audio, không cho tìm kiếm flat hoặc frontend. Không có API upload/read cookie.
+- Mỗi lượt tải tạo thư mục tạm riêng, kiểm tra file Netscape tối đa 1 MiB, chỉ sao chép cookie của youtube.com và các subdomain. File tạm được tạo với quyền 0600 trên Linux.
+- yt-dlp được phép ghi lại bản sao tạm; file secret gốc giữ nguyên. Thư mục tạm được xóa khi thành công, lỗi hoặc hủy tác vụ bình thường. Không cam kết xóa khi tiến trình/container bị kill đột ngột; filesystem tạm biến mất khi container bị thay thế.
+- Thiếu/hỏng secret trả lỗi cấu hình 503 chung, không trả đường dẫn hoặc nội dung cookie. Không ghi cookie/raw stderr ra log.
+- Bỏ trống `MAY_YOUTUBE_COOKIE_FILE` để tắt. Playlist và session mở app độc lập với cookie YouTube.
+
+## Kiểm tra
+
+26 test backend đã qua trên máy phát triển, gồm cookie giả: bản sao không chứa cookie website khác, file gốc giữ nguyên, xóa bản tạm sau thành công/lỗi/hủy, cấu hình thiếu/hỏng bị từ chối và không đưa nội dung ra thông báo/log/warning. Không sử dụng tài khoản thật trong test tự động.
+
+Đang chờ người dùng thêm secret riêng vào Render; chưa chạy thử nguồn thật với tài khoản.

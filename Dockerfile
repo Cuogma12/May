@@ -30,7 +30,7 @@ COPY --from=pot-provider /provider/LICENSE /opt/bgutil/LICENSE
 RUN node /opt/bgutil/server/build/generate_once.js --version
 COPY backend/app /app/backend/app
 COPY --from=frontend /build/dist /app/frontend/dist
-RUN useradd --create-home may
+RUN useradd --create-home may && usermod -a -G 1000 may
 USER may
 EXPOSE 8000
 CMD ["sh", "-c", "exec backend/.venv/bin/uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port ${PORT:-8000}"]

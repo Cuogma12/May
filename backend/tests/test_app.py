@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.errors import ServiceError
+from app.core.youtube_cookies import youtube_cookie_arguments
 from app.main import create_app
 from app.modules.music import MusicService, audio_command, base_command
 from app.shared.process import run_process, source_error
@@ -201,6 +202,70 @@ def test_source_error_classification_keeps_sensitive_details_private(detail, cat
 
 def test_po_token_disabled_preserves_existing_command(settings):
     assert audio_command(replace(settings, pot_provider_dir="")) == base_command()
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+def test_cookie_secret_uses_disposable_copy_and_preserves_original(settings, monkeypatch, tmp_path, outcome):
+    from pathlib import Path
+
+    source = tmp_path / "private.txt"
+    original = ("# Netscape HTTP Cookie File\n"
+                ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tFAKE_TEST_ONLY\n"
+                ".example.com\tTRUE\t/\tTRUE\t0\tOTHER\tUNRELATED\n")
+    source.write_text(original, encoding="utf-8")
+    temporary = []
+
+    async def runner(arguments, timeout):
+        cookie = Path(arguments[arguments.index("--cookies") + 1])
+        temporary.append(cookie)
+        assert cookie != source
+        assert "FAKE_TEST_ONLY" in cookie.read_text(encoding="utf-8")
+        assert "UNRELATED" not in cookie.read_text(encoding="utf-8")
+        cookie.write_text("modified by downloader", encoding="utf-8")
+        if outcome == "failure":
+            raise ServiceError("Unavailable")
+        if outcome == "cancel":
+            raise asyncio.CancelledError()
+        (settings.cache_dir / f"{VIDEO}.mp3").write_bytes(b"ID3audio")
+        return ""
+
+    monkeypatch.setattr("app.modules.music.run_process", runner)
+
+    async def scenario():
+        service = MusicService(replace(settings, youtube_cookie_file=str(source)))
+        try:
+            if outcome == "success":
+                assert (await service.audio(VIDEO)).exists()
+            else:
+                expected = ServiceError if outcome == "failure" else asyncio.CancelledError
+                with pytest.raises(expected):
+                    await service.audio(VIDEO)
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+    assert source.read_text(encoding="utf-8") == original
+    assert len(temporary) == 1
+    assert not temporary[0].parent.exists()
+
+
+@pytest.mark.parametrize("content", [None, "PRIVATE_MALFORMED_COOKIE", "# Netscape HTTP Cookie File\n"])
+def test_invalid_cookie_secret_fails_without_exposing_content(tmp_path, content, caplog, recwarn):
+    source = tmp_path / "private-secret.txt"
+    if content is not None:
+        source.write_text(content, encoding="utf-8")
+    with pytest.raises(ServiceError) as caught:
+        with youtube_cookie_arguments(str(source)):
+            pytest.fail("Invalid configuration must not run a download")
+    assert caught.value.status == 503
+    assert str(source) not in caught.value.message
+    assert "PRIVATE_MALFORMED_COOKIE" not in caught.value.message + caplog.text
+    assert not recwarn
+
+
+def test_no_cookie_configuration_is_optional():
+    with youtube_cookie_arguments("") as arguments:
+        assert arguments == []
 
 
 def test_po_token_configuration_uses_compiled_script_and_rejects_injected_clients(settings, monkeypatch, tmp_path):

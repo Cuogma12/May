@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.core.config import Settings
 from app.core.errors import ServiceError
+from app.core.youtube_cookies import youtube_cookie_arguments
 from app.shared.process import run_process
 
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -131,14 +132,15 @@ class MusicService:
         async with self.download_slots:
             self.prune()
             try:
-                await run_process(audio_command(self.settings) + [
-                    "--no-playlist", "--max-filesize", str(self.settings.max_file_bytes),
-                    "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",
-                    "-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "5",
-                    "--no-progress", "--no-part", "--no-overwrites",
-                    "-o", str(self.settings.cache_dir / f"{video_id}.%(ext)s"),
-                    "--", f"https://www.youtube.com/watch?v={video_id}",
-                ], self.settings.download_timeout)
+                with youtube_cookie_arguments(self.settings.youtube_cookie_file) as cookie_args:
+                    await run_process(audio_command(self.settings) + cookie_args + [
+                        "--no-playlist", "--max-filesize", str(self.settings.max_file_bytes),
+                        "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",
+                        "-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "5",
+                        "--no-progress", "--no-part", "--no-overwrites",
+                        "-o", str(self.settings.cache_dir / f"{video_id}.%(ext)s"),
+                        "--", f"https://www.youtube.com/watch?v={video_id}",
+                    ], self.settings.download_timeout)
                 if not target.exists() or not 0 < target.stat().st_size <= self.settings.max_file_bytes:
                     raise ServiceError("Bài nhạc quá dài, quá lớn hoặc chưa tải được. Hãy thử bài khác.", 422)
                 self.prune(keep=target)
