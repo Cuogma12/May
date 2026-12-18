@@ -40,6 +40,14 @@ Kết quả: **0/3** lấy được audio. Chưa thể kiểm tra phát/tua trê
 
 Service Oregon thử nghiệm đã tạm dừng để không tiếp tục dùng quota. Công cụ Render hiện không cung cấp thao tác xóa service; đây là tạm dừng, chưa phải xóa. Service chính Singapore vẫn giữ nguyên.
 
+## Thử PO Token trên Oregon
+
+- Provider 2.0.2 và script Node biên dịch/chạy được trên native và trong image Docker. Health check xác nhận cấu hình bật trên service thử.
+- `mweb` + PO Token: 0/3 bài mẫu lấy được âm thanh; đều bị yêu cầu xác minh bot dù đã nạp và gọi provider.
+- Client dự phòng `mweb,tv,web_safari`: 0/1 bài mẫu. Log xác nhận có token được nhận ở ít nhất một bước, đồng thời có lỗi tạo token ở bước khác; kết quả cuối vẫn là xác minh bot.
+- Không thể test phát/tua do chưa có audio. Đã tạm dừng lại service thử, giữ cấu hình PO Token tắt trên app chính.
+- Chi tiết và giới hạn diễn giải log: [PO_TOKEN.md](PO_TOKEN.md).
+
 ## Bắt buộc thử trên iPhone thật
 
 1. Mở Safari, tìm một bài, chạm phát. Xác nhận âm thanh thực, không chỉ icon đổi trạng thái.

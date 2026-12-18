@@ -36,4 +36,12 @@ Trong `.cache/bgutil-ytdlp-pot-provider/server`, chạy `npm ci` rồi `npx tsc`
 - Không ghi raw stderr, token, media URL có chữ ký hoặc thông tin đăng nhập vào log.
 - Nếu YouTube từ chối ngay ở player/login trước bước GVS, provider có thể đã nạp nhưng chưa được gọi. Token không bảo đảm xử lý được chặn IP.
 
+## Kết quả Render Oregon
+
+- Bản `17dfc90`, `mweb` + PO Token: cả ba bài Vũ/Sơn Tùng/Đen đều trả 502 `source_bot_verification`. Cả ba lượt đều có `pot_provider_loaded=True`, `pot_requested=True`.
+- Bản `4db4678`, thử thêm `mweb,tv,web_safari`: bài Vũ vẫn trả 502. Log có `pot_provider_loaded=True pot_requested=True pot_retrieved=True pot_error=True`.
+- Dấu hiệu `pot_retrieved=True` xác nhận yt-dlp đã nhận token ở ít nhất một bước; `pot_error=True` cho biết vẫn có lỗi ở một lượt tạo token khác. Không suy ra tất cả token/context đều thành công.
+- Chưa lấy/phát/tua được audio trên cloud. Chỉ cài provider hoặc nhận được một PO Token chưa giải quyết được hạn chế nguồn trong phép thử này.
+- Đã tạm dừng lại service Oregon sau khi kiểm tra. Không bật cấu hình PO Token hoặc thay service chính Singapore.
+
 Tài liệu: [yt-dlp PO Token Guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide), [BgUtils provider README](https://github.com/Brainicism/bgutil-ytdlp-pot-provider/tree/2.0.2). Provider là dự án bên thứ ba, giấy phép GPL-3.0-only; không thuộc yt-dlp.
