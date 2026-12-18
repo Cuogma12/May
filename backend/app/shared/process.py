@@ -1,9 +1,26 @@
 import asyncio
+import logging
 import os
 import signal
 import subprocess
 
 from app.core.errors import ServiceError
+
+logger = logging.getLogger("uvicorn.error")
+
+
+def source_error(detail: str) -> tuple[str, str, int]:
+    if "ffmpeg" in detail and ("not found" in detail or "not installed" in detail):
+        return "ffmpeg_missing", "Máy chủ chưa có FFmpeg để xử lý âm thanh.", 503
+    if "sign in to confirm" in detail or "not a bot" in detail or "not a robot" in detail:
+        return "source_bot_verification", "YouTube đang yêu cầu xác minh truy cập từ máy chủ này. Hiện chưa phát được bài nhạc từ nguồn.", 502
+    if "http error 403" in detail or "403 forbidden" in detail:
+        return "source_forbidden", "Nguồn nhạc từ chối truy cập âm thanh trên máy chủ này. Hãy thử lại sau.", 502
+    if "no supported javascript runtime" in detail or "no module named" in detail:
+        return "runtime_missing", "Máy chủ thiếu thành phần xử lý nguồn nhạc.", 503
+    if "requested format is not available" in detail:
+        return "source_no_formats", "Nguồn hiện chưa cung cấp định dạng âm thanh có thể phát cho bài này.", 502
+    return "source_unavailable", "Chưa lấy được bài này từ YouTube. Nguồn có thể đang chặn truy cập; thử bài khác hoặc thử lại sau.", 502
 
 
 async def run_process(arguments: list[str], timeout: int) -> str:
@@ -34,7 +51,8 @@ async def run_process(arguments: list[str], timeout: int) -> str:
         raise ServiceError("Nguồn nhạc phản hồi quá lâu. Thử lại nhé.", 504) from exc
     if process.returncode:
         detail = stderr.decode(errors="replace").lower()
-        if "ffmpeg" in detail and ("not found" in detail or "not installed" in detail):
-            raise ServiceError("Máy chủ chưa có FFmpeg để xử lý âm thanh.", 503)
-        raise ServiceError("Chưa lấy được bài này từ YouTube. Nguồn có thể đang chặn truy cập; thử bài khác hoặc thử lại sau.")
+        category, message, status = source_error(detail)
+        # Never log raw stderr, media URLs, cookies or caller credentials.
+        logger.warning("music_source_failure category=%s exit_code=%s", category, process.returncode)
+        raise ServiceError(message, status)
     return stdout.decode("utf-8", errors="replace")

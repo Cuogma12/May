@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.core.errors import ServiceError
 from app.main import create_app
 from app.modules.music import MusicService
-from app.shared.process import run_process
+from app.shared.process import run_process, source_error
 
 VIDEO = "n6Pnzi6r9NU"
 
@@ -183,3 +183,17 @@ def test_subprocess_timeout_terminates_owned_process():
     with pytest.raises(ServiceError) as caught:
         asyncio.run(run_process([sys.executable, "-c", "import time; time.sleep(20)"], .05))
     assert caught.value.status == 504
+
+
+@pytest.mark.parametrize("detail,category,status", [
+    ("error: sign in to confirm you're not a bot; token=PRIVATE", "source_bot_verification", 502),
+    ("http error 403: forbidden; signed_url=PRIVATE", "source_forbidden", 502),
+    ("ffmpeg not found; internal_path=PRIVATE", "ffmpeg_missing", 503),
+    ("no module named yt_dlp; internal_path=PRIVATE", "runtime_missing", 503),
+    ("requested format is not available; token=PRIVATE", "source_no_formats", 502),
+])
+def test_source_error_classification_keeps_sensitive_details_private(detail, category, status):
+    actual_category, message, actual_status = source_error(detail)
+    assert actual_category == category
+    assert actual_status == status
+    assert "PRIVATE" not in message
