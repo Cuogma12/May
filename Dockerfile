@@ -27,6 +27,7 @@ COPY --from=pot-provider /provider/server/build /opt/bgutil/server/build
 COPY --from=pot-provider /provider/server/node_modules /opt/bgutil/server/node_modules
 COPY --from=pot-provider /provider/server/package.json /opt/bgutil/server/package.json
 COPY --from=pot-provider /provider/LICENSE /opt/bgutil/LICENSE
+RUN node /opt/bgutil/server/build/generate_once.js --version
 COPY backend/app /app/backend/app
 COPY --from=frontend /build/dist /app/frontend/dist
 RUN useradd --create-home may

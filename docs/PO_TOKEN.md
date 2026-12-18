@@ -32,7 +32,7 @@ Trong `.cache/bgutil-ytdlp-pot-provider/server`, chạy `npm ci` rồi `npx tsc`
 
 - Native: provider 2.0.2 biên dịch được; yt-dlp nhận plugin, gọi tạo PO Token khi dùng mweb và lấy danh sách định dạng thành công trong lần thử.
 - Đây chưa phải bằng chứng đã lấy/phát audio thành công trên Render.
-- Log ứng dụng chỉ ghi loại lỗi và boolean `pot_provider_loaded`, `pot_requested`. `pot_requested=true` cho biết đã yêu cầu tạo token, không tự chứng minh token đã sinh thành công hoặc được YouTube chấp nhận.
+- Log ứng dụng chỉ ghi loại lỗi và boolean `pot_provider_loaded`, `pot_requested`, `pot_retrieved`, `pot_error`. `pot_requested=true` cho biết đã yêu cầu tạo token; `pot_retrieved=true` mới cho biết yt-dlp nhận được token. Cả hai không tự chứng minh token được YouTube chấp nhận. `pot_error=true` ghi nhận dấu hiệu lỗi chạy script/tạo token mà không log nội dung thô.
 - Không ghi raw stderr, token, media URL có chữ ký hoặc thông tin đăng nhập vào log.
 - Nếu YouTube từ chối ngay ở player/login trước bước GVS, provider có thể đã nạp nhưng chưa được gọi. Token không bảo đảm xử lý được chặn IP.
 

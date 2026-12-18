@@ -47,6 +47,7 @@ def audio_command(settings: Settings) -> list[str]:
     clients = settings.youtube_player_clients.split(",")
     if not clients or not all(client in {"mweb", "tv", "web_safari"} for client in clients):
         raise ServiceError("Cấu hình trình phát nguồn nhạc chưa hợp lệ.", 503)
+    command.remove("--no-warnings")  # Capture provider failures privately for diagnostics.
     return command + [
         "--verbose",
         "--extractor-args", f"youtube:player_client={','.join(clients)};fetch_pot=always",

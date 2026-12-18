@@ -55,9 +55,11 @@ async def run_process(arguments: list[str], timeout: int) -> str:
         # Never log raw stderr, media URLs, cookies or caller credentials.
         flow = (stdout.decode(errors="replace") + "\n" + detail).lower()
         logger.warning(
-            "music_source_failure category=%s exit_code=%s pot_provider_loaded=%s pot_requested=%s",
+            "music_source_failure category=%s exit_code=%s pot_provider_loaded=%s pot_requested=%s pot_retrieved=%s pot_error=%s",
             category, process.returncode, "bgutil:script-node-2.0.2 (external)" in flow,
             "po token" in flow and "generating a " in flow,
+            any(f"retrieved a {context} po token" in flow for context in ("player", "gvs", "subs")),
+            any(marker in flow for marker in ("get_pot_via_script failed", "failed to check script version", "failed while generating pot")),
         )
         raise ServiceError(message, status)
     flow = (stdout.decode(errors="replace") + "\n" + stderr.decode(errors="replace")).lower()
