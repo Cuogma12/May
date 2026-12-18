@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.core.errors import ServiceError
 from app.main import create_app
-from app.modules.music import MusicService
+from app.modules.music import MusicService, audio_command, base_command
 from app.shared.process import run_process, source_error
 
 VIDEO = "n6Pnzi6r9NU"
@@ -197,3 +197,38 @@ def test_source_error_classification_keeps_sensitive_details_private(detail, cat
     assert actual_category == category
     assert actual_status == status
     assert "PRIVATE" not in message
+
+
+def test_po_token_disabled_preserves_existing_command(settings):
+    assert audio_command(replace(settings, pot_provider_dir="")) == base_command()
+
+
+def test_po_token_configuration_uses_compiled_script_and_rejects_injected_clients(settings, monkeypatch, tmp_path):
+    provider = tmp_path / "provider"
+    (provider / "build").mkdir(parents=True)
+    (provider / "build" / "generate_once.js").touch()
+    monkeypatch.setattr("app.modules.music.version", lambda _name: "2.0.2")
+    monkeypatch.setattr("app.modules.music.shutil.which", lambda _name: "node")
+    enabled = replace(settings, pot_provider_dir=str(provider), youtube_player_clients="mweb")
+    command = audio_command(enabled)
+    assert "youtube:player_client=mweb;fetch_pot=always" in command
+    assert f"youtubepot-bgutilscript:server_home={provider.resolve()}" in command
+    with pytest.raises(ServiceError) as error:
+        audio_command(replace(enabled, youtube_player_clients="mweb;po_token=INJECTED"))
+    assert error.value.status == 503
+    with pytest.raises(ServiceError):
+        audio_command(replace(enabled, pot_provider_dir=str(tmp_path / "missing")))
+
+
+def test_po_token_diagnostics_report_provider_and_request_without_raw_details(caplog):
+    script = (
+        "import sys; "
+        "print('[debug] PO Token Providers: bgutil:script-node-2.0.2 (external)'); "
+        "print('[pot:bgutil:script-node] Generating a gvs PO Token for mweb client'); "
+        "sys.stderr.write('Sign in to confirm you are not a bot; PRIVATE_SAMPLE_VALUE'); "
+        "sys.exit(1)"
+    )
+    with pytest.raises(ServiceError):
+        asyncio.run(run_process([sys.executable, "-c", script], 5))
+    assert "pot_provider_loaded=True pot_requested=True" in caplog.text
+    assert "PRIVATE_SAMPLE_VALUE" not in caplog.text

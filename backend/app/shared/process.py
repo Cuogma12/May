@@ -53,6 +53,15 @@ async def run_process(arguments: list[str], timeout: int) -> str:
         detail = stderr.decode(errors="replace").lower()
         category, message, status = source_error(detail)
         # Never log raw stderr, media URLs, cookies or caller credentials.
-        logger.warning("music_source_failure category=%s exit_code=%s", category, process.returncode)
+        flow = (stdout.decode(errors="replace") + "\n" + detail).lower()
+        logger.warning(
+            "music_source_failure category=%s exit_code=%s pot_provider_loaded=%s pot_requested=%s",
+            category, process.returncode, "bgutil:script-node-2.0.2 (external)" in flow,
+            "po token" in flow and "generating a " in flow,
+        )
         raise ServiceError(message, status)
+    flow = (stdout.decode(errors="replace") + "\n" + stderr.decode(errors="replace")).lower()
+    if "bgutil:script-node-2.0.2 (external)" in flow:
+        logger.info("music_source_success pot_provider_loaded=True pot_requested=%s",
+                    "po token" in flow and "generating a " in flow)
     return stdout.decode("utf-8", errors="replace")

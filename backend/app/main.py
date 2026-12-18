@@ -46,7 +46,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/health")
     async def health():
-        return {"status": "ok", "ffmpeg": bool(shutil.which("ffmpeg")), "node": bool(shutil.which("node"))}
+        return {"status": "ok", "ffmpeg": bool(shutil.which("ffmpeg")), "node": bool(shutil.which("node")),
+                "po_token_configured": bool(config.pot_provider_dir)}
 
     @app.get("/api/session")
     async def session(request: Request):

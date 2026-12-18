@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 import time
+from importlib.metadata import PackageNotFoundError, version
 from collections import OrderedDict
 from pathlib import Path
 
@@ -30,6 +31,27 @@ def base_command() -> list[str]:
     if shutil.which("node"):
         command.extend(["--js-runtimes", "node"])
     return command
+
+
+def audio_command(settings: Settings) -> list[str]:
+    command = base_command()
+    if not settings.pot_provider_dir:
+        return command
+    provider = Path(settings.pot_provider_dir).resolve()
+    try:
+        plugin_available = version("bgutil-ytdlp-pot-provider") == "2.0.2"
+    except PackageNotFoundError:
+        plugin_available = False
+    if not plugin_available or not shutil.which("node") or not (provider / "build" / "generate_once.js").is_file():
+        raise ServiceError("Máy chủ chưa sẵn sàng tạo xác minh nguồn nhạc.", 503)
+    clients = settings.youtube_player_clients.split(",")
+    if not clients or not all(client in {"mweb", "tv", "web_safari"} for client in clients):
+        raise ServiceError("Cấu hình trình phát nguồn nhạc chưa hợp lệ.", 503)
+    return command + [
+        "--verbose",
+        "--extractor-args", f"youtube:player_client={','.join(clients)};fetch_pot=always",
+        "--extractor-args", f"youtubepot-bgutilscript:server_home={provider}",
+    ]
 
 
 class MusicService:
@@ -108,7 +130,7 @@ class MusicService:
         async with self.download_slots:
             self.prune()
             try:
-                await run_process(base_command() + [
+                await run_process(audio_command(self.settings) + [
                     "--no-playlist", "--max-filesize", str(self.settings.max_file_bytes),
                     "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",
                     "-f", "bestaudio/best", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "5",

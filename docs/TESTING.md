@@ -2,7 +2,7 @@
 
 ## Kiểm tra tự động
 
-- Backend: 16 ca — session/cookie, rate limit, lọc/cache search, lỗi nguồn, HEAD/Range/suffix range/416, static path, đồng bộ download, cleanup và retry, giới hạn cache, ẩn stderr, timeout process, phân biệt lỗi upstream mà không lộ thông tin nhạy cảm.
+- Backend: 19 ca — session/cookie, rate limit, lọc/cache search, lỗi nguồn, HEAD/Range/suffix range/416, static path, đồng bộ download, cleanup và retry, giới hạn cache, ẩn stderr, timeout process, phân biệt lỗi upstream mà không lộ thông tin nhạy cảm, cấu hình PO Token tắt/bật và log chẩn đoán an toàn.
 - FE unit: 7 ca — cuối hàng chờ, repeat-one/all, shuffle, xóa item hàng chờ, import an toàn và Unicode, format thời gian.
 - E2E Chrome headless mobile: 3 ca — tạo playlist/tìm/thêm bài/yêu thích/reload, một audio element xuyên navigation + tua + auto-next, lỗi nguồn + retry UI + không tràn ngang.
 - `npm run build`: TypeScript và production build.

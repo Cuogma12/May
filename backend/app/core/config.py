@@ -14,6 +14,8 @@ class Settings:
     password: str = field(default_factory=lambda: os.getenv("APP_PASSWORD", ""))
     session_secret: str = field(default_factory=lambda: os.getenv("SESSION_SECRET", ""))
     secure_cookie: bool = field(default_factory=lambda: os.getenv("COOKIE_SECURE", "false").lower() == "true")
+    pot_provider_dir: str = field(default_factory=lambda: os.getenv("MAY_POT_PROVIDER_DIR", ""))
+    youtube_player_clients: str = field(default_factory=lambda: os.getenv("MAY_YOUTUBE_PLAYER_CLIENTS", "mweb"))
     cache_bytes: int = 256 * 1024 * 1024
     max_file_bytes: int = 48 * 1024 * 1024
     cache_ttl: int = 6 * 60 * 60

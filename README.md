@@ -70,6 +70,8 @@ Copy `.env.example` thành `.env` nếu cần đặt mật khẩu local. Backend
 | `SESSION_SECRET` | Chuỗi ngẫu nhiên dài dùng ký cookie; giữ cố định khi deploy |
 | `COOKIE_SECURE` | `true` với HTTPS production, `false` với HTTP local |
 | `MAY_CACHE_DIR` | Thư mục cache âm thanh, mặc định `.cache/audio` theo working directory |
+| `MAY_POT_PROVIDER_DIR` | Tùy chọn thử PO Token, Docker dùng `/opt/bgutil/server`; để trống để tắt |
+| `MAY_YOUTUBE_PLAYER_CLIENTS` | Client thử nghiệm khi bật PO Token, mặc định `mweb` |
 
 Không có tài khoản người dùng hay đồng bộ đám mây. Mỗi trình duyệt có thư viện riêng. Xóa website data có thể mất playlist; có chức năng xuất JSON để sao lưu.
 
@@ -86,6 +88,8 @@ E2E dùng Chrome đã cài, chạy headless, mock nguồn nhạc và dùng WAV f
 Kiểm tra UI + nguồn thật (tùy chọn, có dùng mạng): chạy bản build trên port 8000, sau đó `node tools/check-ui.mjs`. Script chụp hình headless và kiểm tra audio thật; không điều khiển desktop.
 
 Xem [kịch bản kiểm thử](docs/TESTING.md), [kiến trúc](docs/ARCHITECTURE.md), [deploy Render](docs/DEPLOY.md).
+
+Có [cấu hình PO Token thử nghiệm](docs/PO_TOKEN.md), mặc định chưa bật. Tích hợp provider không tự bảo đảm xử lý được việc YouTube từ chối IP cloud.
 
 ## Giới hạn bản đầu
 
