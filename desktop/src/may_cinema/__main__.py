@@ -1,0 +1,42 @@
+def main() -> int:
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="Mây Cinema · dịch, thuyết minh và xuất phim tự động")
+    parser.add_argument("video", nargs="?", help="File phim; bỏ trống để mở giao diện desktop")
+    parser.add_argument("--output", type=Path, default=Path.home() / "Videos" / "MayCinema")
+    parser.add_argument("--model", choices=["tiny", "base", "small"], default="base")
+    parser.add_argument("--language", default="auto")
+    parser.add_argument("--fast", action="store_true", help="Bỏ qua AI ngữ cảnh, dùng bản dịch nhanh")
+    args = parser.parse_args()
+    if args.video:
+        from .pipeline import generate
+        from .worker import emit, report
+
+        try:
+            generate(
+                {
+                    "source": args.video,
+                    "output": str(args.output),
+                    "model": args.model,
+                    "language": args.language,
+                    "context": not args.fast,
+                },
+                report,
+                emit,
+            )
+            return 0
+        except KeyboardInterrupt:
+            emit({"event": "cancelled"})
+            return 130
+        except Exception as error:
+            emit({"event": "error", "message": str(error)})
+            return 1
+
+    from .ui import run_app
+
+    return run_app()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

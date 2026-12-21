@@ -2,6 +2,9 @@
   "name": "may-workspace",
   "private": true,
   "scripts": {
+    "desktop": "uv run --project desktop may-cinema",
+    "desktop:setup": "uv sync --project desktop --python 3.12 --locked",
+    "desktop:test": "uv run --project desktop pytest desktop/tests -q",
     "setup": "npm --prefix frontend ci && uv sync --project backend --extra dev",
     "dev": "node tools/dev.mjs",
     "build": "npm --prefix frontend run build",

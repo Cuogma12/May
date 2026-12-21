@@ -11,3 +11,7 @@ playwright-report/
 *.log
 *.tsbuildinfo
 *cookies*.txt
+.ruff_cache/
+desktop/dist/
+desktop/build/
+desktop/output/

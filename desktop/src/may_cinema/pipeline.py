@@ -1,0 +1,398 @@
+from __future__ import annotations
+
+import gc
+import json
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+from .core.characters import FilmMemory
+from .core.context import ContextTranslator
+from .core.engines import CharacterNarrator, LocalTranslator, Narrator, Report, load_whisper
+from .core.media import extract_audio, probe, run, tempo_filters
+from .core.subtitles import Cue, atomic_text, load_memory, load_project, save_project, srt_text, validate_cues
+
+
+def create_workspace(parent: Path, source: Path) -> Path:
+    parent.mkdir(parents=True, exist_ok=True)
+    name = "".join(c if c.isalnum() or c in " -_" else "_" for c in source.stem)[:70].strip() or "phim"
+    root = parent / f"{name} - {time.strftime('%Y%m%d-%H%M%S')}"
+    candidate, i = root, 1
+    while True:
+        try:
+            candidate.mkdir()
+            return candidate
+        except FileExistsError:
+            i += 1
+            candidate = root.with_name(f"{root.name}-{i}")
+
+
+def save_subtitles(
+    workspace: Path, source: Path, duration: float, cues: list[Cue], memory: FilmMemory | None = None
+) -> None:
+    atomic_text(workspace / "vietsub.srt", srt_text(cues))
+    save_project(workspace / "project.may.json", source, duration, cues, memory)
+
+
+def audio_chunks(audio: Path, target: Path, seconds: int = 300):
+    """Bound decoder RAM for feature films; one second of context either side of each chunk."""
+    with wave.open(str(audio), "rb") as source:
+        rate, total = source.getframerate(), source.getnframes()
+        duration = total / rate
+        for first in range(0, total, seconds * rate):
+            last = min(total, first + seconds * rate)
+            context_first, context_last = max(0, first - rate), min(total, last + rate)
+            source.setpos(context_first)
+            with wave.open(str(target), "wb") as chunk:
+                chunk.setparams(source.getparams())
+                chunk.writeframes(source.readframes(context_last - context_first))
+            yield target, context_first / rate, first / rate, last / rate, duration
+
+
+def transcribe(
+    source: Path,
+    workspace: Path,
+    model_name: str,
+    language: str,
+    report: Report,
+    memory: FilmMemory | None = None,
+    speakers: bool = False,
+    max_speakers: int = 12,
+    warnings: list[str] | None = None,
+) -> list[Cue]:
+    if model_name not in {"tiny", "base", "small"}:
+        raise ValueError("Model nhận thoại chưa được hỗ trợ.")
+    audio = workspace / "speech.wav"
+    try:
+        report("Tách âm thanh từ phim…", 0.02)
+        extract_audio(source, audio)
+        report(f"Nạp Whisper {model_name}. Lần đầu cần tải model, có thể mất vài phút…", 0.05)
+        model = load_whisper(model_name, report)
+        native_vi = language == "vi"
+        cues = []
+        with tempfile.TemporaryDirectory(prefix="may-asr-", dir=workspace) as temp:
+            for chunk, offset, first, last, duration in audio_chunks(audio, Path(temp) / "chunk.wav"):
+                segments, _ = model.transcribe(
+                    str(chunk),
+                    language=None if language == "auto" else language,
+                    task="transcribe" if native_vi else "translate",
+                    vad_filter=True,
+                    beam_size=3,
+                    condition_on_previous_text=False,
+                    word_timestamps=speakers,
+                )
+                for segment in segments:
+                    for part in sentence_parts(segment):
+                        part_start, part_end, text = part
+                        start, end = max(first, offset + part_start), min(last, offset + part_end)
+                        bounded_end = min(offset + part_end, last + 1, duration)
+                        midpoint = (offset + part_start + bounded_end) / 2
+                        if not first <= midpoint < last or not text.strip() or end <= start:
+                            continue
+                        cues.append(Cue(start, end, text.strip(), text.strip()))
+                        report(
+                            f"Nhận thoại: {end:.0f} / {duration:.0f} giây",
+                            0.08 + 0.32 * min(1, end / max(1, duration)),
+                        )
+                report(
+                    f"Đã nhận thoại {last:.0f} / {duration:.0f} giây", 0.08 + 0.32 * last / max(1, duration)
+                )
+        if not cues:
+            raise ValueError("Không nhận được lời thoại. Kiểm tra audio hoặc chọn đúng ngôn ngữ nguồn.")
+        # Persist the recognized text before loading a separate model to keep CPU/RAM usage low.
+        atomic_text(workspace / ("source.vi.srt" if native_vi else "source.en.srt"), srt_text(cues))
+        del model
+        gc.collect()
+        if speakers and memory is not None:
+            from .core.speakers import tag_speakers
+
+            try:
+                tag_speakers(audio, cues, memory, lambda msg, f: report(msg, 0.41 + 0.1 * f), max_speakers)
+            except Exception as error:
+                if warnings is not None:
+                    warnings.append(f"Nhận người nói không hoàn thành; dùng giọng trung tính: {error}")
+                for cue in cues:
+                    cue.speaker, cue.confidence = "unknown", 0
+                memory.ensure("unknown")
+        if not native_vi:
+            report("Nạp model dịch Anh → Việt. Lần đầu cần tải model…", 0.54)
+            translator = LocalTranslator(lambda msg, _: report(msg, 0.54))
+            for i in range(0, len(cues), 8):
+                batch = cues[i : i + 8]
+                translated = translator.translate([cue.text for cue in batch])
+                for cue, text in zip(batch, translated, strict=True):
+                    if not text:
+                        raise RuntimeError("Model trả về bản dịch trống. Bạn có thể nhập SRT để tiếp tục.")
+                    cue.text = text
+                report(
+                    f"Dịch tiếng Việt: {min(i + 8, len(cues))} / {len(cues)} câu",
+                    0.55 + 0.15 * min(1, (i + 8) / len(cues)),
+                )
+            del translator
+            gc.collect()
+        if memory is not None:
+            for cue in cues:
+                memory.ensure(cue.speaker)
+        return cues
+    finally:
+        audio.unlink(missing_ok=True)
+
+
+def sentence_parts(segment):
+    words = getattr(segment, "words", None)
+    if not words:
+        return [(segment.start, segment.end, segment.text)]
+    groups, current = [], []
+    for word in words:
+        current.append(word)
+        if word.word.strip().endswith((".", "?", "!", "。", "？", "！")) or word.end - current[0].start >= 7:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return [(g[0].start, g[-1].end, "".join(w.word for w in g)) for g in groups]
+
+
+def _write_silence(output: wave.Wave_write, frames: int, rate: int) -> None:
+    block = bytes(rate * 2)
+    while frames:
+        count = min(frames, rate)
+        output.writeframesraw(block[: count * 2])
+        frames -= count
+
+
+def assemble_narration(
+    cues: list[Cue],
+    duration: float,
+    target: Path,
+    narrator,
+    report: Report,
+    warnings: list[str] | None = None,
+    borrow_gaps: bool = False,
+) -> None:
+    """Stream the timeline to disk; fit every utterance into its own slot without overlap."""
+    validate_cues(cues)
+    rate, cursor = 22050, 0
+    partial = target.with_suffix(".partial.wav")
+    try:
+        with tempfile.TemporaryDirectory(prefix="may-voice-", dir=target.parent) as temp:
+            work = Path(temp)
+            with wave.open(str(partial), "wb") as output:
+                output.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                for i, cue in enumerate(cues):
+                    start_frame = max(cursor, round(cue.start * rate))
+                    end = min(
+                        duration,
+                        cue.end + (0.8 if borrow_gaps else 0),
+                        cues[i + 1].start if i + 1 < len(cues) else duration,
+                    )
+                    end_frame = round(end * rate)
+                    if end_frame <= start_frame:
+                        raise ValueError(
+                            f"Câu {i + 1} chồng lấn hoặc nằm ngoài thời lượng phim. Sửa mốc thời gian."
+                        )
+                    _write_silence(output, start_frame - cursor, rate)
+                    raw, fitted = work / "raw.wav", work / "fitted.wav"
+                    if hasattr(narrator, "speak_cue"):
+                        narrator.speak_cue(cue, raw)
+                    else:
+                        narrator.speak(cue.text, raw)
+                    with wave.open(str(raw), "rb") as audio:
+                        spoken = audio.getnframes() / audio.getframerate()
+                    slot = (end_frame - start_frame) / rate
+                    if spoken / slot > 2 and warnings is not None:
+                        warnings.append(f"Câu {i + 1}: giọng đọc tăng tốc {spoken / slot:.1f}× để khớp phim.")
+                    # Preserve normal speed for short lines; compress long lines to prevent drift.
+                    filters = tempo_filters(max(1, spoken / slot)) + f",apad,atrim=duration={slot:.8f}"
+                    pitch = narrator.pitch_for(cue) if hasattr(narrator, "pitch_for") else 1.0
+                    if pitch != 1:
+                        with wave.open(str(raw), "rb") as raw_audio:
+                            raw_rate = raw_audio.getframerate()
+                        filters = (
+                            f"asetrate={round(raw_rate * pitch)},aresample={rate},"
+                            + tempo_filters(1 / pitch)
+                            + ","
+                            + filters
+                        )
+                    run(
+                        [
+                            "ffmpeg",
+                            "-nostdin",
+                            "-loglevel",
+                            "error",
+                            "-y",
+                            "-i",
+                            str(raw),
+                            "-af",
+                            filters,
+                            "-ar",
+                            str(rate),
+                            "-ac",
+                            "1",
+                            "-c:a",
+                            "pcm_s16le",
+                            str(fitted),
+                        ],
+                        timeout=180,
+                    )
+                    with wave.open(str(fitted), "rb") as audio:
+                        remaining = end_frame - start_frame
+                        while remaining > 0:
+                            block = audio.readframes(min(remaining, rate))
+                            if not block:
+                                _write_silence(output, remaining, rate)
+                                break
+                            output.writeframesraw(block)
+                            remaining -= len(block) // 2
+                    cursor = end_frame
+                    report(f"Tạo thuyết minh: {i + 1} / {len(cues)} câu", (i + 1) / len(cues))
+                _write_silence(output, max(0, round(duration * rate) - cursor), rate)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def generate(config: dict, report: Report, publish) -> None:
+    source = Path(config["source"]).resolve()
+    info = probe(source)
+    if not info["has_video"] or not info["has_audio"]:
+        raise ValueError("Chọn phim có cả hình ảnh và âm thanh để nhận lời thoại.")
+    workspace = create_workspace(Path(config["output"]), source)
+    publish({"event": "workspace", "path": str(workspace)})
+    warnings = []
+    memory = FilmMemory.from_dict(config.get("memory"))
+    cues = transcribe(
+        source,
+        workspace,
+        config["model"],
+        config["language"],
+        report,
+        memory,
+        speakers=config.get("speakers", True),
+        max_speakers=config.get("max_speakers", 12),
+        warnings=warnings,
+    )
+    for cue in cues:
+        cue.end = min(cue.end, info["duration"])
+    save_subtitles(workspace, source, info["duration"], cues, memory)
+    publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
+    if config.get("context", True) and config["language"] != "vi":
+        refine_context(cues, memory, workspace, source, info["duration"], report, warnings)
+        publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
+    narration = None
+    if config.get("narration", True):
+        report("Chuẩn bị giọng đọc riêng cho từng người nói…", 0.91)
+        try:
+            narrator = CharacterNarrator(memory, lambda msg, _: report(msg, 0.91))
+        except Exception as error:
+            warnings.append(f"Không nạp được giọng nhân vật; dùng giọng mặc định: {error}")
+            narrator = Narrator(lambda msg, _: report(msg, 0.91))
+        narration = workspace / "narration.wav"
+        assemble_narration(
+            cues,
+            info["duration"],
+            narration,
+            narrator,
+            lambda msg, fraction: report(msg, 0.92 + 0.07 * fraction),
+            warnings,
+            borrow_gaps=True,
+        )
+        publish({"event": "narration", "path": str(narration)})
+        del narrator
+        gc.collect()
+    if config.get("auto_export", True):
+        from .core.media import export_video
+
+        report("Tự động xuất phim có vietsub và thuyết minh…", 0.99)
+        target = workspace / "phim-vietsub.mp4"
+        export_video(
+            source,
+            workspace / "vietsub.srt",
+            target,
+            narration,
+            config.get("original_volume", 0.18),
+            config.get("burn", True),
+        )
+        publish({"event": "exported", "path": str(target)})
+    write_quality_report(workspace, cues, memory, warnings)
+    publish({"event": "quality", "warnings": len(warnings), "path": str(workspace / "quality-report.json")})
+    report(
+        "Hoàn tất tự động. Video và phụ đề nằm trong thư mục dự án."
+        + (f" Có {len(warnings)} lưu ý trong báo cáo." if warnings else ""),
+        1,
+    )
+
+
+def refine_context(cues, memory, workspace, source, duration, report, warnings):
+    translator = None
+    try:
+        report("Nạp AI nhớ ngữ cảnh. Lần đầu cần tải model khoảng 1.3 GB…", 0.72)
+        translator = ContextTranslator(lambda msg, _: report(msg, 0.72))
+        translator.translate(
+            cues,
+            memory,
+            lambda msg, f: report(msg, 0.73 + 0.16 * f),
+            lambda: save_subtitles(workspace, source, duration, cues, memory),
+            warnings,
+        )
+    except Exception as error:
+        warnings.append(f"AI ngữ cảnh chưa hoàn thành; giữ bản dịch nhanh cho các câu còn lại: {error}")
+    finally:
+        if translator:
+            translator.close()
+        gc.collect()
+    save_subtitles(workspace, source, duration, cues, memory)
+
+
+def write_quality_report(workspace, cues, memory, warnings):
+    unknown = sum(c.speaker == "unknown" for c in cues)
+    if unknown:
+        warnings.append(f"{unknown} câu chưa rõ người nói, đã dùng giọng trung tính.")
+    atomic_text(
+        workspace / "quality-report.json",
+        json.dumps(
+            {
+                "cue_count": len(cues),
+                "characters": len(memory.characters),
+                "unknown_speaker_cues": unknown,
+                "warnings": warnings,
+                "speaker_method": "cue-level embedding clustering; labels are not real-world identities",
+                "emotion_method": "text hints with rate/volume controls, not emotion reconstruction",
+                "translation_mode": "local models; automatic checks do not guarantee semantic correctness",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+    )
+
+
+def dub_project(config: dict, report: Report, publish) -> None:
+    project = Path(config["project"])
+    source, duration, cues = load_project(project)
+    target = project.parent / "narration.wav"
+    if target.exists():
+        raise ValueError("Đã có thuyết minh. Lưu phiên bản phụ đề mới trước khi tạo lại.")
+    memory = load_memory(project)
+    for cue in cues:
+        memory.ensure(cue.speaker)
+    narrator = CharacterNarrator(memory, lambda msg, _: report(msg, 0.02))
+    warnings = []
+    assemble_narration(cues, duration, target, narrator, report, warnings, borrow_gaps=True)
+    write_quality_report(project.parent, cues, memory, warnings)
+    publish({"event": "narration", "path": str(target)})
+    report("Đã tạo xong thuyết minh.", 1)
+
+
+def retranslate_project(config, report, publish):
+    project = Path(config["project"])
+    source, duration, cues = load_project(project)
+    if any(not cue.source.strip() for cue in cues):
+        raise ValueError("Dự án nhập từ SRT không có thoại nguồn để dịch lại.")
+    memory = load_memory(project)
+    workspace = create_workspace(Path(config["output"]), source)
+    warnings = []
+    refine_context(cues, memory, workspace, source, duration, report, warnings)
+    write_quality_report(workspace, cues, memory, warnings)
+    publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
+    report("Đã dịch theo hồ sơ. Bản mới lưu riêng; có thể tạo lại thuyết minh.", 1)
