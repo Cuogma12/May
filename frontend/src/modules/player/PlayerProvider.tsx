@@ -51,6 +51,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const library = useLibrary();
   const track = state.queue[state.index];
   const duration = actualDuration || track?.duration || 0;
+  const hasTrackSource = () => !!audio.current?.getAttribute('src')?.startsWith('/api/stream/');
 
   function commit(change: Partial<Playback>) {
     const value = { ...latest.current, ...change };
@@ -59,7 +60,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
   function persist() {
     if (latest.current.queue.length) {
-      const seconds = !preparing.current && audio.current?.getAttribute('src') ? audio.current.currentTime : latest.current.position;
+      const seconds = !preparing.current && audio.current?.getAttribute('src')?.startsWith('/api/stream/') ? audio.current.currentTime : latest.current.position;
       savePlayback({ ...latest.current, position: seconds || 0 }).catch(() => {});
     }
   }
@@ -235,18 +236,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={value}>
     <audio ref={audio} preload="none" playsInline crossOrigin="use-credentials"
       onLoadedMetadata={() => {
-        if (preparing.current) return;
+        if (preparing.current || !hasTrackSource()) return;
         const element = audio.current!;
         if (Number.isFinite(element.duration)) setActualDuration(element.duration);
         if (resumeAt.current) { element.currentTime = Math.min(resumeAt.current, element.duration || resumeAt.current); resumeAt.current = 0; }
       }}
-      onPlaying={() => { if (preparing.current) return; setPlaying(true); setLoading(false); setError(''); syncMediaSession(true); if (latest.current.queue[latest.current.index]) library.addRecent(latest.current.queue[latest.current.index]); }}
-      onPause={() => { if (preparing.current) return; setPlaying(false); setLoading(false); syncMediaSession(); persist(); }}
+      onPlaying={() => { if (preparing.current || !hasTrackSource()) return; setPlaying(true); setLoading(false); setError(''); syncMediaSession(true); if (latest.current.queue[latest.current.index]) library.addRecent(latest.current.queue[latest.current.index]); }}
+      onPause={() => { if (preparing.current || !hasTrackSource()) return; setPlaying(false); setLoading(false); syncMediaSession(); persist(); }}
       onWaiting={() => { if (audio.current?.getAttribute('src')) setLoading(true); }}
-      onCanPlay={() => { if (!preparing.current) setLoading(false); }}
-      onTimeUpdate={() => { if (!preparing.current) { setPosition(audio.current?.currentTime || 0); syncMediaSession(); } }}
-      onEnded={() => { if (!preparing.current) advance(true); }}
-      onError={() => { if (preparing.current) return; setLoading(false); setPlaying(false); setError('Chưa phát được bài này từ nguồn nhạc. Thử lại hoặc chọn bài khác nhé.'); }}
+      onCanPlay={() => { if (!preparing.current && hasTrackSource()) setLoading(false); }}
+      onTimeUpdate={() => { if (!preparing.current && hasTrackSource()) { setPosition(audio.current?.currentTime || 0); syncMediaSession(); } }}
+      onEnded={() => { if (!preparing.current && hasTrackSource()) advance(true); }}
+      onError={() => { if (preparing.current || !hasTrackSource()) return; setLoading(false); setPlaying(false); setError('Chưa phát được bài này từ nguồn nhạc. Thử lại hoặc chọn bài khác nhé.'); }}
     />
     {children}
   </Context.Provider>;

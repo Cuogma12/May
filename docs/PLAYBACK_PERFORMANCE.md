@@ -28,6 +28,8 @@ Lượt đo bản `d7cb4b6` trên Oregon với bài `n6Pnzi6r9NU`: chuẩn bị 
 - Metadata, playbackState và vị trí được cập nhật theo sự kiện media và khi quay lại app; API tùy chọn không được làm hỏng phát nhạc nếu trình duyệt không hỗ trợ.
 - Có nút hướng dẫn thêm vào màn hình chính, tự ẩn trong chế độ standalone. Giữ manifest standalone, thêm scope/id và tên app cho iOS. Không thêm service worker cache API hoặc nhạc.
 
-Kiểm tra: 34 test backend, 9 unit test frontend, 5 test E2E Chromium và build đều qua. E2E kiểm tra chế độ standalone giả lập, chờ trạng thái sẵn sàng trước khi request audio, metadata đang phát và chạm lại sau NotAllowedError. Đây không phải bằng chứng đã sửa hoàn toàn lỗi Safari/PWA hoặc màn hình khóa trên iPhone thật.
+Kiểm tra: 34 test backend, 9 unit test frontend, 6 test E2E Chromium và build đều qua. E2E kiểm tra chế độ standalone giả lập, chờ trạng thái sẵn sàng trước khi request audio, metadata đang phát và chạm lại sau NotAllowedError. Kiểm tra thêm lỗi prepare không bị sự kiện WAV kích hoạt xóa mất hoặc chuyển nhầm bài; không ghi tiến độ WAV đè lên vị trí nghe. Đây không phải bằng chứng đã sửa hoàn toàn lỗi Safari/PWA hoặc màn hình khóa trên iPhone thật.
+
+Ngày 2026-12-21, deploy `3166c04` trên Oregon: health/login/search qua nhưng prepare bài Vũ trả 502 `source_bot_verification`; provider được nạp nhưng `pot_requested=False pot_retrieved=False pot_error=False`. Cookie cục bộ vẫn đọc hợp lệ và lấy được metadata/49 format trên máy phát triển; điều này không chứng minh phiên tài khoản được chấp nhận trên cloud. Chưa thể xác nhận phát thật với bản sửa ngày này; thử lại policy `always` một lần để đối chiếu.
 
 Tài liệu: [yt-dlp format selection](https://github.com/yt-dlp/yt-dlp#format-selection), [Safari audio formats](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/Using_HTML5_Audio_Video/Device-SpecificConsiderations/Device-SpecificConsiderations.html).

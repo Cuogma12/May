@@ -120,3 +120,17 @@ test('a user tap can resume a prepared song when autoplay is rejected', async ({
   await expect.poll(() => page.locator('audio').evaluate((element: HTMLAudioElement) => !element.paused && element.currentTime > 0)).toBe(true);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('preparation failure remains visible and the activation clip cannot advance the queue', async ({ page }) => {
+  await page.route('**/api/tracks/*/prepare', route => route.fulfill({ status: 502, json: { error: { message: 'Nguồn tạm bận, thử lại nhé.' } } }));
+  await page.goto('/#search');
+  await page.getByRole('searchbox').fill('Vũ');
+  await page.getByRole('button', { name: 'Phát Bước Qua Mùa Cô Đơn' }).click();
+  await page.getByRole('button', { name: 'Mở trình phát' }).click();
+  await expect(page.getByRole('alert')).toContainText('Nguồn tạm bận');
+  // Let the 50 ms activation clip finish: its events must not clear the error or select another song.
+  await page.waitForTimeout(250);
+  await expect(page.getByRole('alert')).toContainText('Nguồn tạm bận');
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Bước Qua Mùa Cô Đơn' })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Phát', exact: true })).toBeVisible();
+});

@@ -17,17 +17,20 @@ React components chỉ gọi API thông qua `shared/api.ts`. Types `Track`, `Pla
 flowchart LR
     A[Search UI] --> B[GET /api/search]
     B --> C[yt-dlp search]
-    D[Audio element] --> E[GET /api/stream/id]
-    E --> F{MP3 đã cache?}
+    P[PlayerProvider] --> Q[POST prepare + GET status]
+    Q --> F{AAC/M4A hoặc MP3 đã cache?}
     F -->|Có| H[FileResponse + byte ranges]
     F -->|Chưa| G[yt-dlp + FFmpeg]
     G --> H
+    P -->|Sau khi ready| D[Audio element]
+    D --> E[GET /api/stream/id]
+    E --> H
     H --> D
 ```
 
 Backend tự xây URL YouTube từ video ID gồm đúng 11 ký tự; không nhận URL tùy ý để fetch. Subprocess sử dụng argv, không qua shell. Có timeout và dọn cả process tree khi hủy. Chỉ cho một download/transcode chạy đồng thời, tối đa bốn job chờ để tránh quá tải máy nhỏ. Các request cùng video ID dùng chung task. Hủy HTTP client không cắt download đang dùng chung; shutdown sẽ hủy các task còn lại.
 
-Sau khi có file MP3 hoàn chỉnh, FastAPI/Starlette trả `Content-Length`, `Accept-Ranges`, hỗ trợ GET/HEAD, partial/suffix ranges. Cách này đổi độ trễ ban đầu lấy khả năng tua và tiếp tục phát ổn định hơn trên Safari. Không chuyển luồng âm thanh qua React hoặc JavaScript buffer.
+Sau khi có file AAC/M4A hoặc MP3 hoàn chỉnh, FastAPI/Starlette trả `Content-Length`, `Accept-Ranges`, hỗ trợ GET/HEAD, partial/suffix ranges. Frontend chờ prepare/status bằng các request ngắn trước khi gắn URL media, không giữ media loader chờ tải chưa cache. Ưu tiên nguồn AAC để giảm encode lại. Không chuyển luồng âm thanh qua React hoặc JavaScript buffer.
 
 Search cache tối đa 40 truy vấn, TTL 5 phút. Audio cache trên disk tối đa 256 MiB; prune file cũ khi có job mới hoặc startup. Không dùng disk này để lưu playlist.
 
@@ -41,8 +44,9 @@ Tải trước bài kế tiếp nhằm giảm khoảng chờ. Với shuffle, l�
 | `GET /api/session` | Cho biết có cần mật khẩu và cookie còn hợp lệ |
 | `POST /api/session` | Nhận `{password}`, cấp cookie HttpOnly/SameSite=Strict |
 | `GET /api/search?q=...` | 2–100 ký tự, tối đa 12 kết quả, bỏ live/bài quá dài |
-| `POST /api/tracks/{id}/prepare` | Chuẩn bị cache bài kế tiếp |
-| `GET, HEAD /api/stream/{id}` | Audio MP3, hỗ trợ byte ranges |
+| `POST /api/tracks/{id}/prepare` | 200 `{ready:true}` nếu có cache, 202 `{ready:false}` khi đã nhận job; chủ động thử lại sau lỗi |
+| `GET /api/tracks/{id}/status` | `{ready:boolean}`, lỗi nguồn đã lọc hoặc 409 nếu không còn job/cache; không tạo job mới |
+| `GET, HEAD /api/stream/{id}` | Audio AAC/M4A hoặc MP3, hỗ trợ byte ranges |
 
 Service error có dạng `{ "error": { "message": "..." } }`; lỗi validation đầu vào dùng status 422 của FastAPI. Client có fallback cho lỗi không theo envelope. Giới hạn request theo địa chỉ peer và nhóm endpoint; không tin `X-Forwarded-For` do người gọi tự đặt. API không bật CORS vì production và Vite proxy đều cùng origin.
 
