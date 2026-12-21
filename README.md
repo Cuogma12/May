@@ -93,6 +93,8 @@ Kiểm tra UI + nguồn thật (tùy chọn, có dùng mạng): chạy bản bui
 
 Xem [kịch bản kiểm thử](docs/TESTING.md), [kiến trúc](docs/ARCHITECTURE.md), [deploy Render](docs/DEPLOY.md).
 
+Có [phép thử triển khai Railway](docs/RAILWAY.md) riêng để kiểm tra nguồn trên host khác; xem kết quả thực tế trong tài liệu trước khi chuyển link dùng hằng ngày.
+
 Có [cấu hình PO Token thử nghiệm](docs/PO_TOKEN.md), mặc định chưa bật. Tích hợp provider không tự bảo đảm xử lý được việc YouTube từ chối IP cloud.
 
 ## Giới hạn bản đầu
