@@ -1,6 +1,8 @@
 {
   "name": "Mây · Âm nhạc của bạn",
   "short_name": "Mây",
+  "id": "/",
+  "scope": "/",
   "lang": "vi",
   "start_url": "/",
   "display": "standalone",

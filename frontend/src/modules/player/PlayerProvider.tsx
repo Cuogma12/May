@@ -29,6 +29,8 @@ interface PlayerValue {
 const Context = createContext<PlayerValue | null>(null);
 export const usePlayer = () => useContext(Context)!;
 const initial: Playback = { queue: [], index: 0, position: 0, shuffle: false, repeat: 'off' };
+// A 50 ms silent WAV, used once within the user's tap to activate this audio element.
+const unlockAudio = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const audio = useRef<HTMLAudioElement>(null);
@@ -43,6 +45,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const resumeAt = useRef(0);
   const generation = useRef(0);
   const alive = useRef(true);
+  const preparing = useRef(false);
+  const preparation = useRef<AbortController | null>(null);
   const notify = useToast();
   const library = useLibrary();
   const track = state.queue[state.index];
@@ -55,7 +59,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
   function persist() {
     if (latest.current.queue.length) {
-      const seconds = audio.current?.getAttribute('src') ? audio.current.currentTime : latest.current.position;
+      const seconds = !preparing.current && audio.current?.getAttribute('src') ? audio.current.currentTime : latest.current.position;
       savePlayback({ ...latest.current, position: seconds || 0 }).catch(() => {});
     }
   }
@@ -74,6 +78,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => {
       alive.current = false;
       generation.current++;
+      preparation.current?.abort();
       clearInterval(timer);
       window.removeEventListener('pagehide', persist);
       persist();
@@ -85,6 +90,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const selected = queue[index];
     const element = audio.current;
     if (!selected || !element || !ready) return;
+    preparation.current?.abort();
+    preparing.current = true;
+    element.pause();
+    setPlaying(false);
     commit({ queue, index, position: startAt });
     setPosition(startAt);
     setActualDuration(0);
@@ -92,22 +101,43 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     resumeAt.current = startAt;
     const attempt = ++generation.current;
-    element.src = api.stream(selected.id);
-    // Call play within the tap handler; do not await network work first on iOS.
-    const promise = element.play();
-    promise?.catch((cause: DOMException) => {
-      if (!alive.current || attempt !== generation.current || cause.name === 'AbortError') return;
+    if (!element.getAttribute('src')) {
+      element.src = unlockAudio;
+      element.play().catch(() => {});
+    }
+    const controller = new AbortController();
+    preparation.current = controller;
+    // Fetch can wait for preparation; the iOS media loader no longer waits for a cold download.
+    api.prepare(selected.id, controller.signal).then(async () => {
+      if (!alive.current || attempt !== generation.current || controller.signal.aborted) return;
+      preparing.current = false;
+      element.src = api.stream(selected.id);
+      await element.play();
+    }).catch((cause: Error) => {
+      if (!alive.current || attempt !== generation.current || controller.signal.aborted || cause.name === 'AbortError') return;
+      preparing.current = false;
       setLoading(false);
       setPlaying(false);
-      const message = cause.name === 'NotAllowedError' ? 'Chạm nút phát để tiếp tục nghe nhé.' : 'Chưa phát được bài này. Thử lại hoặc chọn bài khác nhé.';
+      const message = cause.name === 'NotAllowedError' ? 'Bài đã sẵn sàng. Chạm nút phát để nghe nhé.' : cause.message || 'Chưa phát được bài này. Thử lại nhé.';
       setError(message);
     });
   }
   function toggle() {
     const element = audio.current;
     if (!element || !latest.current.queue.length) return;
+    if (preparing.current) {
+      preparation.current?.abort();
+      generation.current++;
+      preparing.current = false;
+      element.pause();
+      element.removeAttribute('src');
+      element.load();
+      setLoading(false);
+      setPlaying(false);
+      return;
+    }
     if (!element.paused) { element.pause(); return; }
-    if (!element.getAttribute('src') || error) {
+    if (!element.getAttribute('src')?.startsWith('/api/stream/') || element.error) {
       start(latest.current.index, latest.current.queue, latest.current.position);
       return;
     }
@@ -121,7 +151,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   function seek(seconds: number) {
     const element = audio.current;
     const value = Math.max(0, Math.min(seconds, duration));
-    if (element?.readyState && element.getAttribute('src')) element.currentTime = value;
+    if (!preparing.current && element?.readyState && element.getAttribute('src')?.startsWith('/api/stream/')) element.currentTime = value;
     else resumeAt.current = value;
     setPosition(value);
     commit({ position: value });
@@ -129,6 +159,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   function previous() {
     if ((audio.current?.currentTime || 0) > 3) { seek(0); return; }
     start(Math.max(0, latest.current.index - 1));
+  }
+
+  function syncMediaSession(refreshMetadata = false) {
+    if (!('mediaSession' in navigator) || preparing.current) return;
+    const selected = latest.current.queue[latest.current.index];
+    const element = audio.current;
+    if (!selected || !element || !element.getAttribute('src')?.startsWith('/api/stream/')) return;
+    const session = navigator.mediaSession;
+    try {
+      if ('MediaMetadata' in window && (refreshMetadata || session.metadata?.title !== selected.title || session.metadata?.artist !== selected.artist)) session.metadata = new MediaMetadata({
+        title: selected.title, artist: selected.artist, album: 'Mây',
+        artwork: [{ src: selected.artwork }, { src: new URL('/apple-touch-icon.png', location.origin).href, sizes: '180x180', type: 'image/png' }],
+      });
+    } catch { /* A browser may reject optional metadata without affecting playback. */ }
+    try { session.playbackState = element.paused ? 'paused' : 'playing'; } catch {}
+    if (Number.isFinite(element.duration) && element.duration > 0) {
+      try { session.setPositionState({ duration: element.duration, position: Math.min(element.currentTime, element.duration), playbackRate: element.playbackRate }); } catch {}
+    }
   }
 
   const handlers = useRef({ toggle, previous, advance, seek });
@@ -150,19 +198,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     return () => { for (const action of Object.keys(actions)) { try { session.setActionHandler(action as MediaSessionAction, null); } catch {} } };
   }, []);
+  useEffect(() => { syncMediaSession(); }, [track?.id, playing, duration]);
+  const syncSession = useRef(syncMediaSession);
+  syncSession.current = syncMediaSession;
   useEffect(() => {
-    if (!track || !('mediaSession' in navigator) || !('MediaMetadata' in window)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title, artist: track.artist, album: 'Mây', artwork: [{ src: track.artwork }],
-    });
-  }, [track?.id]);
-  useEffect(() => {
-    if (!('mediaSession' in navigator)) return;
-    navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
-    if (duration > 0) {
-      try { navigator.mediaSession.setPositionState({ duration, position: Math.min(position, duration), playbackRate: 1 }); } catch {}
-    }
-  }, [playing, duration, position]);
+    const sync = () => syncSession.current(true);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('pageshow', sync);
+    return () => { document.removeEventListener('visibilitychange', sync); window.removeEventListener('pageshow', sync); };
+  }, []);
   useEffect(() => {
     if (!playing) return;
     const next = nextIndex(state, true);
@@ -189,19 +233,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     cycleRepeat: () => commit({ repeat: latest.current.repeat === 'off' ? 'all' : latest.current.repeat === 'all' ? 'one' : 'off' }),
   };
   return <Context.Provider value={value}>
-    <audio ref={audio} preload="none" playsInline
+    <audio ref={audio} preload="none" playsInline crossOrigin="use-credentials"
       onLoadedMetadata={() => {
+        if (preparing.current) return;
         const element = audio.current!;
         if (Number.isFinite(element.duration)) setActualDuration(element.duration);
         if (resumeAt.current) { element.currentTime = Math.min(resumeAt.current, element.duration || resumeAt.current); resumeAt.current = 0; }
       }}
-      onPlaying={() => { setPlaying(true); setLoading(false); setError(''); if (latest.current.queue[latest.current.index]) library.addRecent(latest.current.queue[latest.current.index]); }}
-      onPause={() => { setPlaying(false); setLoading(false); persist(); }}
-      onWaiting={() => setLoading(true)}
-      onCanPlay={() => setLoading(false)}
-      onTimeUpdate={() => setPosition(audio.current?.currentTime || 0)}
-      onEnded={() => advance(true)}
-      onError={() => { setLoading(false); setPlaying(false); setError('Chưa phát được bài này từ nguồn nhạc. Thử lại hoặc chọn bài khác nhé.'); }}
+      onPlaying={() => { if (preparing.current) return; setPlaying(true); setLoading(false); setError(''); syncMediaSession(true); if (latest.current.queue[latest.current.index]) library.addRecent(latest.current.queue[latest.current.index]); }}
+      onPause={() => { if (preparing.current) return; setPlaying(false); setLoading(false); syncMediaSession(); persist(); }}
+      onWaiting={() => { if (audio.current?.getAttribute('src')) setLoading(true); }}
+      onCanPlay={() => { if (!preparing.current) setLoading(false); }}
+      onTimeUpdate={() => { if (!preparing.current) { setPosition(audio.current?.currentTime || 0); syncMediaSession(); } }}
+      onEnded={() => { if (!preparing.current) advance(true); }}
+      onError={() => { if (preparing.current) return; setLoading(false); setPlaying(false); setError('Chưa phát được bài này từ nguồn nhạc. Thử lại hoặc chọn bài khác nhé.'); }}
     />
     {children}
   </Context.Provider>;

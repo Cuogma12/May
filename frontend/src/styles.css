@@ -20,6 +20,10 @@ svg { flex-shrink: 0; vertical-align: middle; }
 [hidden] { display: none !important; }
 ::selection { background: var(--color-primary); color: var(--color-primary-ink); }
 .muted { color: var(--color-muted); font-size: .8125rem; }
+.install-help { display: flex; align-items: center; gap: 8px; margin: 14px auto 0; padding: 9px 14px; max-width: calc(100% - 32px); border-radius: 999px; background: var(--color-panel); color: var(--color-primary); font-size: .75rem; }
+.install-steps { padding: 0; margin: 20px 0; list-style: none; display: grid; gap: 18px; }
+.install-steps li { display: flex; align-items: flex-start; gap: 12px; line-height: 1.6; }
+.install-steps svg { color: var(--color-primary); margin-top: 3px; }
 .danger { color: var(--color-danger) !important; }
 .is-active { color: var(--color-primary) !important; }
 .eyebrow { display: block; color: var(--color-muted); font-size: .6875rem; font-weight: 600; letter-spacing: 1.6px; line-height: 1.8; }

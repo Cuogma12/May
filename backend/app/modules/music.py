@@ -66,6 +66,7 @@ class MusicService:
         self.settings = settings
         self.searches: OrderedDict[str, tuple[float, list[Track]]] = OrderedDict()
         self.pending: dict[str, asyncio.Task[Path]] = {}
+        self.failures: OrderedDict[str, ServiceError] = OrderedDict()
         self.download_slots = asyncio.Semaphore(1)
         self.search_slots = asyncio.Semaphore(2)
         settings.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -75,8 +76,13 @@ class MusicService:
         cached = self.searches.get(query.casefold())
         if cached and time.monotonic() - cached[0] < 300:
             return cached[1]
-        async with self.search_slots:
-            raw = await run_process(base_command() + ["--flat-playlist", "--dump-single-json", "--playlist-end", "12", "--", f"ytsearch12:{query}"], 40)
+        try:
+            # Include queueing in the deadline, not only the subprocess itself.
+            async with asyncio.timeout(45):
+                async with self.search_slots:
+                    raw = await run_process(base_command() + ["--flat-playlist", "--dump-single-json", "--playlist-end", "12", "--", f"ytsearch12:{query}"], 40)
+        except TimeoutError:
+            raise ServiceError("Tìm kiếm đang quá tải. Thử lại sau một lát nhé.", 504) from None
         try:
             entries = json.loads(raw).get("entries", [])
         except (ValueError, AttributeError) as exc:
@@ -113,28 +119,56 @@ class MusicService:
                     # Windows may still have an active FileResponse reader.
                     pass
 
-    async def audio(self, video_id: str) -> Path:
+    def target(self, video_id: str) -> Path:
         if not VIDEO_ID.fullmatch(video_id):
             raise ServiceError("Mã bài hát không hợp lệ.", 422)
         if self.settings.audio_format not in {"mp3", "m4a"}:
             raise ServiceError("Cấu hình định dạng âm thanh chưa hợp lệ.", 503)
-        target = self.settings.cache_dir / f"{video_id}.{self.settings.audio_format}"
+        return self.settings.cache_dir / f"{video_id}.{self.settings.audio_format}"
+
+    def cached_audio(self, video_id: str) -> Path | None:
+        target = self.target(video_id)
         for cached in (target, target.with_suffix(".mp3" if target.suffix == ".m4a" else ".m4a")):
             if cached.exists() and 0 < cached.stat().st_size <= self.settings.max_file_bytes:
                 cached.touch()
                 return cached
+        return None
+
+    def prepare(self, video_id: str) -> bool:
+        if self.cached_audio(video_id):
+            return True
         if video_id not in self.pending:
             if len(self.pending) >= 4:
                 raise ServiceError("Máy chủ đang xử lý vài bài nhạc. Thử lại sau một lát nhé.", 503)
-            task = asyncio.create_task(self._download(video_id, target))
+            self.failures.pop(video_id, None)
+            task = asyncio.create_task(self._download(video_id, self.target(video_id)))
             self.pending[video_id] = task
 
             def done(completed: asyncio.Task):
                 self.pending.pop(video_id, None)
                 if not completed.cancelled():
-                    completed.exception()  # Retrieve errors even if the HTTP caller disconnected.
+                    error = completed.exception()
+                    if error:
+                        self.failures[video_id] = ServiceError(error.message, error.status) if isinstance(error, ServiceError) else ServiceError("Chưa chuẩn bị được bài nhạc. Thử lại nhé.")
+                        while len(self.failures) > 40:
+                            self.failures.popitem(last=False)
 
             task.add_done_callback(done)
+        return False
+
+    def preparation_status(self, video_id: str) -> bool:
+        if self.cached_audio(video_id):
+            return True
+        if video_id in self.pending:
+            return False
+        if video_id in self.failures:
+            error = self.failures[video_id]
+            raise ServiceError(error.message, error.status)
+        raise ServiceError("Phiên chuẩn bị bài đã dừng. Chạm phát để thử lại nhé.", 409)
+
+    async def audio(self, video_id: str) -> Path:
+        if self.prepare(video_id):
+            return self.cached_audio(video_id)
         return await asyncio.shield(self.pending[video_id])
 
     async def _download(self, video_id: str, target: Path) -> Path:
@@ -150,6 +184,7 @@ class MusicService:
                             "--match-filters", f"!is_live & duration <= {self.settings.max_duration}",
                             "-f", "bestaudio[ext=m4a]/bestaudio/best" if target.suffix == ".m4a" else "bestaudio/best",
                             "--extract-audio", "--audio-format", target.suffix[1:], "--audio-quality", "5",
+                            "--concurrent-fragments", "4",
                             "--no-progress", "--no-part", "--no-overwrites",
                             "-o", str(Path(staging) / f"{video_id}.%(ext)s"),
                             "--", f"https://www.youtube.com/watch?v={video_id}",

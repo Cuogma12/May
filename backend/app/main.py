@@ -74,8 +74,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def prepare(video_id: str, request: Request):
         access.require(request)
         access.limit(request, "prepare", 15)
-        await music.audio(video_id)
-        return {"ready": True}
+        ready = music.prepare(video_id)
+        return JSONResponse({"ready": ready}, status_code=200 if ready else 202)
+
+    @app.get("/api/tracks/{video_id}/status")
+    async def preparation_status(video_id: str, request: Request):
+        access.require(request)
+        access.limit(request, "status", 180)
+        return {"ready": music.preparation_status(video_id)}
 
     @app.api_route("/api/stream/{video_id}", methods=["GET", "HEAD"])
     async def stream(video_id: str, request: Request):

@@ -54,7 +54,7 @@ test('keeps the same audio element across navigation, seeks and automatically ad
   await page.goto('/#search');
   await page.getByRole('searchbox').fill('Vũ');
   await page.getByRole('button', { name: 'Phát Bước Qua Mùa Cô Đơn' }).click();
-  await expect.poll(() => page.locator('audio').evaluate((element: HTMLAudioElement) => !element.paused)).toBe(true);
+  await expect.poll(() => page.locator('audio').evaluate((element: HTMLAudioElement) => element.currentSrc.includes('/api/stream/') && !element.paused)).toBe(true);
   await page.locator('audio').evaluate(element => { element.setAttribute('data-owned-test', 'persistent'); });
   await page.getByRole('navigation', { name: 'Điều hướng chính', exact: true }).getByRole('link', { name: 'Trang chủ' }).click();
   await expect(page.locator('audio')).toHaveAttribute('data-owned-test', 'persistent');
@@ -78,4 +78,45 @@ test('shows retry after source failure and has no horizontal overflow', async ({
   await expect(page.getByText('Nguồn đang bận.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Thử lại' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('home screen mode polls preparation before loading audio and publishes media metadata', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  let polls = 0;
+  let streamRequests = 0;
+  await page.route('**/api/tracks/*/prepare', route => route.fulfill({ status: 202, json: { ready: false } }));
+  await page.route('**/api/tracks/*/status', route => { polls++; return route.fulfill({ json: { ready: polls >= 2 } }); });
+  page.on('request', request => { if (request.url().includes('/api/stream/')) streamRequests++; });
+  await page.goto('/#search');
+  await expect(page.getByRole('button', { name: 'Thêm Mây vào màn hình chính' })).toHaveCount(0);
+  await page.getByRole('searchbox').fill('Vũ');
+  await page.getByRole('button', { name: 'Phát Bước Qua Mùa Cô Đơn' }).click();
+  await expect(page.getByRole('button', { name: 'Mở trình phát' })).toContainText('Đang lấy bài nhạc');
+  expect(streamRequests).toBe(0);
+  await expect.poll(() => page.locator('audio').evaluate((element: HTMLAudioElement) => element.currentSrc.includes('/api/stream/') && !element.paused), { timeout: 10000 }).toBe(true);
+  expect(polls).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe('Bước Qua Mùa Cô Đơn');
+  expect(await page.evaluate(() => navigator.mediaSession.playbackState)).toBe('playing');
+});
+
+test('a user tap can resume a prepared song when autoplay is rejected', async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let rejected = false;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.getAttribute('src')?.includes('/api/stream/') && !rejected) {
+        rejected = true;
+        return Promise.reject(new DOMException('User gesture required', 'NotAllowedError'));
+      }
+      return play.call(this);
+    };
+  });
+  await page.goto('/#search');
+  await page.getByRole('searchbox').fill('Vũ');
+  await page.getByRole('button', { name: 'Phát Bước Qua Mùa Cô Đơn' }).click();
+  await page.getByRole('button', { name: 'Mở trình phát' }).click();
+  await expect(page.getByRole('alert')).toContainText('Bài đã sẵn sàng');
+  await page.getByRole('dialog').getByRole('button', { name: 'Phát', exact: true }).click();
+  await expect.poll(() => page.locator('audio').evaluate((element: HTMLAudioElement) => !element.paused && element.currentTime > 0)).toBe(true);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

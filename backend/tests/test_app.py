@@ -283,6 +283,55 @@ def test_no_cookie_configuration_is_optional():
         assert arguments == []
 
 
+def test_prepare_api_returns_quickly_and_polling_does_not_start_more_downloads(settings, monkeypatch):
+    calls = []
+
+    async def runner(arguments, _timeout):
+        calls.append(arguments)
+        await asyncio.sleep(30)
+        return ""
+
+    monkeypatch.setattr("app.modules.music.run_process", runner)
+    with TestClient(create_app(settings)) as client:
+        assert client.get(f"/api/tracks/{VIDEO}/status").status_code == 409
+        response = client.post(f"/api/tracks/{VIDEO}/prepare")
+        assert response.status_code == 202
+        assert response.json() == {"ready": False}
+        assert client.get(f"/api/tracks/{VIDEO}/status").json() == {"ready": False}
+        assert client.post(f"/api/tracks/{VIDEO}/prepare").status_code == 202
+        assert len(calls) == 1
+        assert client.get("/api/tracks/invalid/status").status_code == 422
+
+
+def test_preparation_status_reports_failure_and_explicit_prepare_can_retry(settings, monkeypatch):
+    attempts = 0
+
+    async def runner(arguments, _timeout):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ServiceError("Nguồn tạm bận.", 502)
+        output_file(arguments).write_bytes(b"ID3complete")
+        return ""
+
+    monkeypatch.setattr("app.modules.music.run_process", runner)
+
+    async def scenario():
+        service = MusicService(settings)
+        assert service.prepare(VIDEO) is False
+        await asyncio.gather(*service.pending.values(), return_exceptions=True)
+        with pytest.raises(ServiceError, match="Nguồn tạm bận"):
+            service.preparation_status(VIDEO)
+        assert service.prepare(VIDEO) is False
+        await asyncio.gather(*service.pending.values())
+        assert service.preparation_status(VIDEO) is True
+        assert service.prepare(VIDEO) is True
+        assert attempts == 2
+        await service.close()
+
+    asyncio.run(scenario())
+
+
 def test_environment_cookie_secret_is_private_and_disposable(settings):
     import base64
     from pathlib import Path

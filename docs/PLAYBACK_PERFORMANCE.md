@@ -13,6 +13,21 @@
 
 32 test backend qua, gồm MP3 và M4A cho MIME/HEAD/Range, hai request cùng bài chỉ tải một lần, không publish file dở, dọn cache hỗn hợp và các kiểm tra bảo vệ cookie trước đó. Test tự động dùng fixture, không gọi YouTube.
 
-Thử thật cần đo một bài chưa có cache trên cloud, sau đó phát và tua qua giao diện. Chưa ghi nhận kết quả tối ưu trước khi deploy. Đây vẫn là tải hoàn chỉnh trước khi phát; chưa triển khai streaming trong lúc tải.
+Lượt đo bản `d7cb4b6` trên Oregon với bài `n6Pnzi6r9NU`: chuẩn bị chưa cache **82,4 giây**, M4A 5.545.399 byte; Range, phát và tua thành công. Đổi AAC + token auto **chưa giảm đủ độ trễ**; vẫn có yêu cầu token. Không quảng cáo thay đổi này là phát tức thì.
+
+Đây vẫn là tải hoàn chỉnh trước khi phát; chưa triển khai streaming trong lúc tải.
+
+## Sửa luồng app từ màn hình chính
+
+- Tải tối đa bốn đoạn âm thanh đồng thời với yt-dlp, thay vì một đoạn mỗi lượt; cần đo thật để biết mức cải thiện.
+- POST prepare trả 202 ngay khi đã xếp job, GET status kiểm tra tiến độ mà không tạo job mới. Job dùng chung với stream và các request cùng bài. Khi lỗi, status trả thông báo đã lọc; chỉ một POST mới chủ động thử lại. Trạng thái lỗi giới hạn 40 bài.
+- Frontend kiểm tra mỗi hai giây, có thời hạn chung; đổi bài/hủy/unmount thì hủy polling. Chỉ đặt URL media sau khi bài sẵn sàng, tránh để media loader chờ cả lượt tải chưa cache.
+- Phần tử audio duy nhất được kích hoạt bằng WAV im lặng 50 ms ngay trong thao tác chạm đầu tiên. Không dùng vòng lặp im lặng để giữ app chạy nền. Nếu autoplay vẫn bị từ chối, hiện yêu cầu chạm Phát và dùng trực tiếp file đã sẵn sàng.
+- Request âm thanh có `crossOrigin=use-credentials`; API vẫn dùng cookie cùng origin. Không đưa cookie YouTube vào trình duyệt.
+- Search có deadline 45 giây phía server tính cả chờ slot và 50 giây phía frontend. Lỗi mạng hết thời gian chờ hiển thị thử lại, không quay vô hạn.
+- Metadata, playbackState và vị trí được cập nhật theo sự kiện media và khi quay lại app; API tùy chọn không được làm hỏng phát nhạc nếu trình duyệt không hỗ trợ.
+- Có nút hướng dẫn thêm vào màn hình chính, tự ẩn trong chế độ standalone. Giữ manifest standalone, thêm scope/id và tên app cho iOS. Không thêm service worker cache API hoặc nhạc.
+
+Kiểm tra: 34 test backend, 9 unit test frontend, 5 test E2E Chromium và build đều qua. E2E kiểm tra chế độ standalone giả lập, chờ trạng thái sẵn sàng trước khi request audio, metadata đang phát và chạm lại sau NotAllowedError. Đây không phải bằng chứng đã sửa hoàn toàn lỗi Safari/PWA hoặc màn hình khóa trên iPhone thật.
 
 Tài liệu: [yt-dlp format selection](https://github.com/yt-dlp/yt-dlp#format-selection), [Safari audio formats](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/Using_HTML5_Audio_Video/Device-SpecificConsiderations/Device-SpecificConsiderations.html).

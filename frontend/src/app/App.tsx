@@ -10,6 +10,7 @@ import { MiniPlayer, NowPlaying, QueueDialog } from '../modules/player/PlayerVie
 import { usePlayer } from '../modules/player/PlayerProvider';
 import { PlaylistForm, SettingsDialog, TrackOptions } from './Dialogs';
 import type { Playlist, Track } from '../shared/types';
+import { InstallHelp } from '../shared/InstallHelp';
 
 export function App() {
   const route = useRoute();
@@ -34,7 +35,7 @@ export function App() {
       <button className="sidebar__settings" onClick={() => setSettings(true)}><Settings2 size={18} />Thư viện trên thiết bị</button>
     </aside>
     <div className="workspace"><header className="topbar"><Brand compact /><span className="topbar__tagline">Âm nhạc, theo cách của bạn.</span><IconButton label="Cài đặt thư viện" onClick={() => setSettings(true)}><Settings2 size={20} /></IconButton></header>
-      <main id="main-content"><div hidden={route !== 'home'}><Home onCreate={create} /></div><div hidden={route !== 'search'}><Search onOptions={setOptions} /></div>{route === 'library' && <LibraryView onCreate={create} />}{(playlistId || route === 'favorites') && <PlaylistView playlist={library.data.playlists.find(p => p.id === playlistId)} favorite={route === 'favorites'} onOptions={setOptions} onManage={setForm} />}{!['home', 'search', 'library', 'favorites'].includes(route) && !playlistId && <div className="page"><h1>Không tìm thấy trang</h1><button className="button button--secondary" onClick={() => navigate('home')}>Về trang chủ</button></div>}</main>
+      <main id="main-content"><InstallHelp /><div hidden={route !== 'home'}><Home onCreate={create} /></div><div hidden={route !== 'search'}><Search onOptions={setOptions} /></div>{route === 'library' && <LibraryView onCreate={create} />}{(playlistId || route === 'favorites') && <PlaylistView playlist={library.data.playlists.find(p => p.id === playlistId)} favorite={route === 'favorites'} onOptions={setOptions} onManage={setForm} />}{!['home', 'search', 'library', 'favorites'].includes(route) && !playlistId && <div className="page"><h1>Không tìm thấy trang</h1><button className="button button--secondary" onClick={() => navigate('home')}>Về trang chủ</button></div>}</main>
     </div>
     <div className="bottom-dock"><MiniPlayer onOpen={() => setFullPlayer(true)} /><nav className="bottom-nav" aria-label="Điều hướng chính">{tabs.map(tab => {
       const active = tab.id === 'library' ? route === 'library' || !!playlistId || route === 'favorites' : route === tab.id;
