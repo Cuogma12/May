@@ -6,7 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from may_cinema.core.media import cleanup_filters, export_video, probe, run, tempo_filters
+from may_cinema.core.media import (
+    cleanup_filters,
+    default_cleanup,
+    export_video,
+    probe,
+    run,
+    tempo_filters,
+    video_encoding_args,
+)
 from may_cinema.core.subtitles import Cue, srt_text
 from may_cinema.pipeline import assemble_narration, audio_chunks, create_workspace
 
@@ -149,6 +157,49 @@ def test_delogo_clamps_selection_at_frame_edges():
         False, 320, 180,
     )
     assert filters == ["delogo=x=1:y=1:w=318:h=178:show=0"]
+
+
+def test_export_blurs_only_subtitle_band_adds_brand_and_preserves_resolution(tmp_path, film):
+    import av
+    import numpy as np
+
+    source = tmp_path / "detailed.mp4"
+    run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(film), "-vf",
+         "drawgrid=w=6:h=6:t=2:c=white", "-c:v", "libx264", "-crf", "10", "-c:a", "copy", str(source)])
+    subs = tmp_path / "vietsub.srt"
+    subs.write_text(srt_text([Cue(0, 3, "Xin chào")]), encoding="utf-8")
+    cleanup = default_cleanup()
+    cleanup["subtitle_band"] = {"height": 30, "bottom": 0, "mode": "blur"}
+    target = tmp_path / "blur-brand.mp4"
+    export_video(source, subs, target, None, .18, True, cleanup, video_bitrate_mbps=2)
+    with av.open(str(source)) as container:
+        before = next(container.decode(video=0)).to_ndarray(format="rgb24")
+    with av.open(str(target)) as container:
+        after = next(container.decode(video=0)).to_ndarray(format="rgb24")
+    assert before.shape == after.shape == (180, 320, 3)
+    # Far left of the subtitle band: high frequency grid becomes a blur, not solid black.
+    assert after[145:175, 5:55].std() < before[145:175, 5:55].std() * .7
+    assert after[145:175, 5:55].mean() > 30
+    text_y, _ = np.where(after[130:175, 80:240].min(axis=2) > 220)
+    assert len(text_y) > 10 and abs(float(text_y.mean()) + 130 - 153) < 5
+    # Main scene outside the band/brand stays close to the original detail.
+    assert np.abs(before[30:100, 10:180].astype(float) - after[30:100, 10:180]).mean() < 10
+    assert np.abs(before[4:40, 265:310].astype(float) - after[4:40, 265:310]).mean() > 10
+
+
+@pytest.mark.parametrize("rate", [0, -1, float('nan'), float('inf'), 81, True])
+def test_invalid_bitrate_is_rejected(rate):
+    with pytest.raises(ValueError, match="Bitrate"):
+        video_encoding_args(rate)
+
+
+def test_bitrate_mode_uses_target_and_buffer_instead_of_crf():
+    assert video_encoding_args()[-2:] == ["-crf", "18"]
+    args = video_encoding_args(6)
+    assert args[args.index("-b:v") + 1] == "6M"
+    assert args[args.index("-maxrate") + 1] == "9M"
+    assert args[args.index("-bufsize") + 1] == "18M"
+    assert "-crf" not in args
 
 
 def test_narration_fits_long_speech_preserves_gaps_and_duration(tmp_path):

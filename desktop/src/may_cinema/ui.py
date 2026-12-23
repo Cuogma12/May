@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from .core.characters import EMOTIONS, FilmMemory
 from .core.engines import data_dir
+from .core.media import default_cleanup
 from .core.subtitles import (
     Cue,
     load_memory,
@@ -137,7 +138,7 @@ class MainWindow(QMainWindow):
         self.cancelled = False
         self.close_after_job = False
         self.output_root = Path.home() / "Videos" / "MayCinema"
-        self.cleanup = {}
+        self.cleanup = default_cleanup()
         self.series_root: Path | None = None
         self.douyin_scan = None
         self.douyin_cookies = ""
@@ -263,8 +264,18 @@ class MainWindow(QMainWindow):
         self.output_label = label(str(self.output_root), "muted")
         self.output_label.setToolTip(str(self.output_root))
         settings.addWidget(self.output_label)
-        self.cleanup_button = button("Che chữ Trung / logo…", self.edit_cleanup)
+        settings.addWidget(label("Bitrate video", "muted"))
+        self.bitrate = QComboBox()
+        self.bitrate.addItem("Tự động · chất lượng cao", None)
+        for rate in (2, 4, 6, 8, 12, 20):
+            self.bitrate.addItem(f"{rate} Mbps", rate)
+        self.bitrate.setToolTip("Bitrate mục tiêu của hình ảnh, chưa tính âm thanh. "
+                                "Mức cao hơn tăng dung lượng, không nâng độ phân giải nguồn.")
+        settings.addWidget(self.bitrate)
+        self.cleanup_button = button("Blur chữ Trung / logo…", self.edit_cleanup)
         settings.addWidget(self.cleanup_button)
+        self.cleanup_summary = label("Blur chữ gốc · Xóa logo góc trái · Logo MÂY SUB\nGiữ độ phân giải gốc · Chất lượng cao", "muted")
+        settings.addWidget(self.cleanup_summary)
         self.advanced_toggle = QPushButton("Tùy chọn nâng cao")
         self.advanced_toggle.setCheckable(True)
         settings.addWidget(self.advanced_toggle)
@@ -395,6 +406,7 @@ class MainWindow(QMainWindow):
             self.context_mode,
             self.auto_export,
             self.douyin_button,
+            self.bitrate,
         ):
             widget.setEnabled(not busy)
         self.cleanup_button.setEnabled(not busy)
@@ -643,6 +655,7 @@ class MainWindow(QMainWindow):
                 "burn": self.burn.isChecked(),
                 "cleanup": self.cleanup,
                 "original_volume": self.background_volume.value() / 100,
+                "video_bitrate_mbps": self.bitrate.currentData(),
                 "memory": self.memory.to_dict(),
             }
         )
@@ -683,6 +696,7 @@ class MainWindow(QMainWindow):
                              "narration": self.make_voice.isChecked(),
                              "speakers": self.detect_speakers.isChecked(), "context": self.context_mode.isChecked(),
                              "burn": self.burn.isChecked(), "cleanup": self.cleanup,
+                             "video_bitrate_mbps": self.bitrate.currentData(),
                              "original_volume": self.background_volume.value() / 100},
             })
 
@@ -702,7 +716,15 @@ class MainWindow(QMainWindow):
             self.cleanup = dialog.value()
             if self.cleanup.get("subtitle_band"):
                 self.burn.setChecked(True)
-            self.cleanup_button.setText("Che chữ / logo · đã bật" if self.cleanup else "Che chữ Trung / logo…")
+            enabled = []
+            if self.cleanup.get("subtitle_band"):
+                enabled.append("Blur chữ gốc" if self.cleanup["subtitle_band"].get("mode") == "blur" else "Che chữ gốc")
+            if self.cleanup.get("branding"):
+                enabled.append("Logo MÂY SUB")
+            if self.cleanup.get("logos"):
+                enabled.append("Xóa logo gốc")
+            self.cleanup_summary.setText(" · ".join(enabled or ["Đã tắt blur và logo kênh"])
+                                         + "\nGiữ độ phân giải gốc · Chất lượng cao")
 
     def start_retranslate(self):
         if self.save_edits():
@@ -752,6 +774,7 @@ class MainWindow(QMainWindow):
                 "burn": self.burn.isChecked(),
                 "cleanup": self.cleanup,
                 "original_volume": self.background_volume.value() / 100,
+                "video_bitrate_mbps": self.bitrate.currentData(),
             }
         )
 

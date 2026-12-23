@@ -124,11 +124,76 @@ def extract_audio(source: Path, target: Path) -> None:
     )
 
 
+def branding_asset() -> Path:
+    return Path(__file__).resolve().parent.parent / "assets" / "logo-may-sub.png"
+
+
+def default_cleanup(burn: bool = True) -> dict:
+    result = {
+        "branding": {"width": 16, "corner": "tr", "margin": 2},
+        "logo_mode": "delogo",
+        "logos": [{"x": .3, "y": .5, "width": 15.5, "height": 10.5}],
+    }
+    if burn:
+        result["subtitle_band"] = {"height": 12, "bottom": 5, "mode": "blur"}
+    return result
+
+
+def video_encoding_args(video_bitrate_mbps: float | None = None) -> list[str]:
+    args = ["-c:v", "libx264", "-preset", "fast"]
+    if video_bitrate_mbps is None:
+        return args + ["-crf", "18"]
+    if isinstance(video_bitrate_mbps, bool):
+        raise ValueError("Bitrate video phải là số từ 0.25 đến 80 Mbps.")
+    rate = float(video_bitrate_mbps)
+    if not math.isfinite(rate) or not .25 <= rate <= 80:
+        raise ValueError("Bitrate video phải từ 0.25 đến 80 Mbps.")
+    return args + ["-b:v", f"{rate:g}M", "-maxrate", f"{rate * 1.5:g}M", "-bufsize", f"{rate * 3:g}M"]
+
+
+def write_ass_captions(source: Path, target: Path, width: int, height: int, cleanup: dict) -> None:
+    from .subtitles import parse_srt
+
+    cues = parse_srt(source.read_text(encoding="utf-8-sig"))
+    band = cleanup.get("subtitle_band")
+    size = max(14, round(min(height * .05, height * float(band["height"]) / 100 * .38))) if band else max(14, round(height * .05))
+    alignment, margin = (5, 0) if band else (2, round(height * .035))
+    header = (
+        f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n"
+        "[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,"
+        "Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
+        f"Style: Default,Arial,{size},&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,"
+        f"{max(1, round(height / 360))},0,{alignment},{round(width * .04)},{round(width * .04)},{margin},1\n"
+        "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
+    )
+
+    def stamp(seconds):
+        value = round(seconds * 100)
+        hours, value = divmod(value, 360000)
+        minutes, value = divmod(value, 6000)
+        seconds, fraction = divmod(value, 100)
+        return f"{hours}:{minutes:02}:{seconds:02}.{fraction:02}"
+
+    lines = []
+    for cue in cues:
+        # Dialogue is data, never ASS override commands.
+        text = cue.text.replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\n", r"\N")
+        position = ""
+        if band:
+            center = round(height * (1 - (float(band["bottom"]) + float(band["height"]) / 2) / 100))
+            position = r"{\pos(" + f"{width // 2},{center}" + ")}"
+        lines.append(f"Dialogue: 0,{stamp(cue.start)},{stamp(cue.end)},Default,,0,0,0,,{position}{text}\n")
+    target.write_text(header + "".join(lines), encoding="utf-8")
+
+
 def export_video(
     source: Path, subtitles: Path, target: Path, narration: Path | None, original_volume: float, burn: bool,
     cleanup: dict | None = None,
+    video_bitrate_mbps: float | None = None,
 ) -> None:
+    encoding = video_encoding_args(video_bitrate_mbps)
     info = probe(source)
+    cleanup = default_cleanup(burn) if cleanup is None else cleanup
     video_filters = cleanup_filters(cleanup, burn, info["width"], info["height"])
     if not info["has_video"]:
         raise ValueError("File đã chọn không có hình ảnh video.")
@@ -142,6 +207,13 @@ def export_video(
     with tempfile.TemporaryDirectory(prefix="may-export-") as temp:
         work = Path(temp)
         shutil.copyfile(subtitles, work / "captions.srt")
+        if burn:
+            write_ass_captions(subtitles, work / "captions.ass", info["width"], info["height"], cleanup)
+        if cleanup.get("branding"):
+            logo = branding_asset()
+            if not logo.is_file():
+                raise ValueError("Thiếu ảnh logo MÂY SUB trong ứng dụng. Chạy lại bộ cài/cập nhật.")
+            shutil.copyfile(logo, work / "branding.png")
         partial = target.with_name(target.stem + f".{uuid.uuid4().hex[:12]}.partial.mp4")
         command = [
             "ffmpeg",
@@ -173,16 +245,7 @@ def export_video(
         elif info["has_audio"]:
             command += ["-map", "0:a:0"]
         if burn:
-            command += [
-                "-vf",
-                ",".join(video_filters),
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "20",
-            ]
+            command += ["-vf", ",".join(video_filters)]
         else:
             if video_filters:
                 command += ["-vf", ",".join(video_filters)]
@@ -195,14 +258,11 @@ def export_video(
                 "language=vie",
                 "-disposition:s:0",
                 "default",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "20",
             ]
+        command += encoding
         command += [
+            "-pix_fmt",
+            "yuv420p",
             "-c:a",
             "aac",
             "-b:a",
@@ -230,7 +290,6 @@ def cleanup_filters(cleanup: dict | None, burn: bool, frame_width: int = 0, fram
         raise ValueError("Cách xử lý logo không được hỗ trợ.")
     band = cleanup.get("subtitle_band")
     band_filter = None
-    margin = 24
     if band:
         if not burn:
             raise ValueError("Bật gắn phụ đề cứng để đặt vietsub lên vùng che chữ gốc.")
@@ -239,12 +298,26 @@ def cleanup_filters(cleanup: dict | None, burn: bool, frame_width: int = 0, fram
             0 < height <= 100 and bottom >= 0 and bottom + height <= 100 + 1e-6
         ):
             raise ValueError("Vùng che phụ đề phải nằm trong khung hình.")
-        band_filter = (
-            f"drawbox=x=0:y=ih*{1 - (bottom + height) / 100:.8f}:w=iw:"
-            f"h=ih*{height / 100:.8f}:color=black:t=fill"
-        )
-        # SRT's libass canvas uses a height of 288; anchor text just above the band's bottom edge.
-        margin = round(bottom * 2.88 + 8)
+        band_mode = band.get("mode", "black")  # Preserve explicit older black-band projects.
+        if band_mode == "blur":
+            if frame_width < 4 or frame_height < 4:
+                raise ValueError("Không đọc được kích thước phim để blur chữ gốc.")
+            # Even pixel coordinates avoid chroma shifts when compositing YUV420 video.
+            h = max(2, min(frame_height, round(frame_height * height / 200) * 2))
+            y = max(0, min(frame_height - h, round(frame_height * (100 - bottom - height) / 200) * 2))
+            radius = max(1, min(24, h // 4, frame_width // 4))
+            band_filter = (
+                f"split[maybase][mayband];[mayband]crop=iw:{h}:0:{y},"
+                f"boxblur=luma_radius={radius}:luma_power=3:chroma_radius={radius // 2}:chroma_power=3[mayblur];"
+                f"[maybase][mayblur]overlay=x=0:y={y}:format=auto"
+            )
+        elif band_mode == "black":
+            band_filter = (
+                f"drawbox=x=0:y=ih*{1 - (bottom + height) / 100:.8f}:w=iw:"
+                f"h=ih*{height / 100:.8f}:color=black:t=fill"
+            )
+        else:
+            raise ValueError("Cách che phụ đề không được hỗ trợ.")
     for rect in cleanup.get("logos", []):
         x, y, width, height = (float(rect[key]) for key in ("x", "y", "width", "height"))
         if not all(math.isfinite(v) for v in (x, y, width, height)) or not (
@@ -268,12 +341,23 @@ def cleanup_filters(cleanup: dict | None, burn: bool, frame_width: int = 0, fram
             )
     if band_filter:
         filters.append(band_filter)
-    if burn:
-        style = (
-            f"FontSize=18,Alignment=2,Outline=1,Shadow=0,MarginV={margin}"
-            if band else "FontSize=22,Outline=2,MarginV=24"
-        )
+    branding = cleanup.get("branding")
+    if branding:
+        width = float(branding.get("width", 16))
+        margin = float(branding.get("margin", 2))
+        corner = branding.get("corner", "tr")
+        if (not all(math.isfinite(v) for v in (width, margin)) or not 4 <= width <= 40
+                or not 0 <= margin <= 15 or corner not in {"tl", "tr", "bl", "br"}):
+            raise ValueError("Kích thước hoặc vị trí logo MÂY SUB không hợp lệ.")
+        if frame_width < 4:
+            raise ValueError("Không đọc được kích thước phim để gắn logo.")
+        pixels = max(2, round(frame_width * width / 200) * 2)
+        x = f"W-w-W*{margin / 100:.6f}" if corner.endswith("r") else f"W*{margin / 100:.6f}"
+        y = f"H-h-H*{margin / 100:.6f}" if corner.startswith("b") else f"H*{margin / 100:.6f}"
         filters.append(
-            f"subtitles=filename=captions.srt:force_style='FontName=Arial,{style}'"
+            f"null[mayclean];movie=filename=branding.png,scale={pixels}:-1,format=rgba[maybrand];"
+            f"[mayclean][maybrand]overlay=x={x}:y={y}:format=auto"
         )
+    if burn:
+        filters.append("ass=filename=captions.ass")
     return filters

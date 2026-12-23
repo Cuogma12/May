@@ -155,6 +155,33 @@ def test_series_events_do_not_replace_current_project_and_partial_is_visible(win
     assert window.project is None
 
 
+def test_bitrate_and_blur_brand_defaults_reach_local_export_and_douyin(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QFileDialog
+
+    from may_cinema.douyin_dialog import EpisodeDialog
+
+    assert window.cleanup["subtitle_band"]["mode"] == "blur"
+    assert window.cleanup["branding"]["corner"] == "tr"
+    assert window.cleanup["logo_mode"] == "delogo" and window.cleanup["logos"][0]["x"] < 1
+    configs = []
+    window._start_job = configs.append
+    window.source = tmp_path / "source.mp4"
+    window.bitrate.setCurrentIndex(window.bitrate.findData(6))
+    window.start_generation()
+    assert configs[-1]["video_bitrate_mbps"] == 6
+    window.project = tmp_path / "project.may.json"
+    window.narration = tmp_path / "voice.wav"
+    window.save_edits = lambda: True
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(tmp_path / "out.mp4"), ""))
+    window.start_export()
+    assert configs[-1]["video_bitrate_mbps"] == 6
+    window.douyin_scan = [{"id": "1", "title": "Tập 1", "url": "https://www.douyin.com/video/1"}]
+    monkeypatch.setattr(EpisodeDialog, "exec", lambda _: QDialog.DialogCode.Accepted)
+    window._review_douyin()
+    assert configs[-1]["settings"]["video_bitrate_mbps"] == 6
+    assert configs[-1]["settings"]["cleanup"]["branding"]
+
+
 def test_cleanup_dialog_selects_logo_and_passes_options_to_generation(window, tmp_path):
     from PySide6.QtGui import QImage
 

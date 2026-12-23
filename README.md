@@ -56,13 +56,24 @@ Nếu Douyin từ chối hoặc link tuyển tập chưa được hỗ trợ, ap
 
 ### Che chữ Trung và xóa logo đã dính vào hình
 
+Mặc định app bật **blur dải chữ gốc**, vẽ vietsub lên vùng đó, **xóa logo cũ góc trên trái** bằng hòa nền và gắn **logo MÂY SUB** ở góc trên phải.
+Vùng xóa logo góc trái chiếm khoảng 15.5% chiều rộng và 10.5% chiều cao; cần chỉnh hoặc tắt nếu video khác không có logo tại đó.
+Vào **Blur chữ Trung / logo…** để chỉnh vị trí/chiều cao dải chữ theo từng video; app chưa tự dò chữ.
+Có thể đổi sang nền đen, tắt vùng che hoặc tắt logo kênh. Xem trước minh họa vùng blur và logo.
+
+**Bitrate video** trên màn hình chính có chế độ tự động chất lượng cao (H.264 CRF 18), hoặc các mức
+2 / 4 / 6 / 8 / 12 / 20 Mbps. Mức chọn là bitrate mục tiêu của hình ảnh, không bao gồm âm thanh AAC;
+bitrate thực tế có thể thay đổi theo cảnh. Thiết lập áp dụng cho dịch tự động, hàng đợi Douyin và xuất MP4.
+App giữ kích thước khung hình gốc, không tự nâng 720p thành 1080p. Tăng bitrate làm file lớn hơn,
+giảm mất chi tiết do mã hóa lại nhưng không khôi phục được chi tiết thiếu trong nguồn.
+
 Mở phim, phát rồi tạm dừng tại khung hình có chữ/logo. Bấm **Che chữ Trung / logo…**:
 
 - Bật **Che chữ Trung và đặt vietsub lên vùng che**, chỉnh chiều cao và khoảng cách từ đáy để phủ hết chữ gốc.
 - Bật **Xóa logo**, chọn **Hòa nền xung quanh**, kéo khoanh vùng nhỉnh hơn logo hoặc dùng **Chọn nhanh góc** (trên/dưới, trái/phải). Có thể chọn che màu đen nếu muốn phủ kín vùng đó.
 - Bấm **OK**, rồi dịch và xuất tự động hoặc xuất lại MP4 từ dự án có phụ đề.
 
-Dải che chữ Trung là màu đen; chữ Việt được vẽ sau vùng che. Xóa logo bằng hòa nền nội suy từ các điểm ảnh quanh vùng chọn, có thể còn vệt trên cảnh nhiều chi tiết; không bảo đảm khôi phục hình gốc. Vùng chọn cố định suốt video, không tự tìm hoặc bám logo di chuyển. Phim gốc được giữ nguyên. Hình xem trước chỉ minh họa vị trí; kết quả được áp dụng khi xuất MP4.
+Dải chữ được blur hoặc che đen theo lựa chọn; chữ Việt được vẽ sau vùng che. Xóa logo bằng hòa nền nội suy từ các điểm ảnh quanh vùng chọn, có thể còn vệt trên cảnh nhiều chi tiết; không bảo đảm khôi phục hình gốc. Vùng chọn cố định suốt video, không tự tìm hoặc bám logo di chuyển. Phim gốc được giữ nguyên. Hình xem trước chỉ minh họa vị trí; kết quả được áp dụng khi xuất MP4.
 
 ## Những gì đã làm
 

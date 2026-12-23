@@ -30,6 +30,7 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
         calls.append("export")
         assert narration.is_file() and subtitles.is_file()
         assert kwargs["cleanup"] == {"subtitle_band": {"height": 22, "bottom": 0}}
+        assert kwargs["video_bitrate_mbps"] == 4
         target.write_bytes(b"fixture mp4")
 
     monkeypatch.setattr(pipeline, "transcribe", transcribe)
@@ -41,6 +42,7 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
         {
             "source": str(source), "output": str(tmp_path / "out"), "model": "base", "language": "en",
             "cleanup": {"subtitle_band": {"height": 22, "bottom": 0}},
+            "video_bitrate_mbps": 4,
         },
         lambda *_: None,
         events.append,

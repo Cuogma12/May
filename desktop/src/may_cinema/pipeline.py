@@ -337,6 +337,7 @@ def generate(config: dict, report: Report, publish) -> None:
             config.get("original_volume", 0.18),
             config.get("burn", True),
             cleanup=config.get("cleanup"),
+            video_bitrate_mbps=config.get("video_bitrate_mbps"),
         )
         publish({"event": "exported", "path": str(target)})
     write_quality_report(workspace, cues, memory, warnings)

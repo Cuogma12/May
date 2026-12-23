@@ -10,9 +10,12 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QLabel,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
+
+from .core.media import branding_asset
 
 
 class MaskPreview(QWidget):
@@ -54,7 +57,15 @@ class MaskPreview(QWidget):
         band = self.cleanup.get("subtitle_band")
         if band:
             box = region(0, 100 - band["bottom"] - band["height"], 100, band["height"])
-            painter.fillRect(box, QColor("black"))
+            if band.get("mode") == "blur" and not self.image.isNull():
+                y = round(self.image.height() * (100 - band["bottom"] - band["height"]) / 100)
+                h = max(1, round(self.image.height() * band["height"] / 100))
+                crop = self.image.copy(0, y, self.image.width(), h)
+                small = crop.scaled(max(1, crop.width() // 24), max(1, crop.height() // 24),
+                                    Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                painter.drawImage(box, small)
+            else:
+                painter.fillRect(box, QColor("black"))
         for logo in self.cleanup.get("logos", []):
             rect = region(*(logo[k] for k in ("x", "y", "width", "height")))
             if self.cleanup.get("logo_mode") == "delogo":
@@ -66,6 +77,16 @@ class MaskPreview(QWidget):
         if band:
             painter.setPen(QColor("white"))
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "Phụ đề tiếng Việt (minh họa)")
+        brand = self.cleanup.get("branding")
+        if brand:
+            logo_image = QImage(str(branding_asset()))
+            if not logo_image.isNull():
+                width = brand["width"]
+                height = width * frame.width() / frame.height() * logo_image.height() / logo_image.width()
+                corner, margin = brand["corner"], brand["margin"]
+                x = 100 - margin - width if corner.endswith("r") else margin
+                y = 100 - margin - height if corner.startswith("b") else margin
+                painter.drawImage(region(x, y, width, height), logo_image)
         if self.drag_start is not None and self.drag_end is not None:
             painter.setPen(QPen(QColor("#b9a0ff"), 2))
             painter.drawRect(QRectF(self.drag_start, self.drag_end).normalized())
@@ -105,26 +126,48 @@ class CleanupDialog(QDialog):
     def __init__(self, cleanup: dict, image: QImage, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Che chữ gốc và xóa logo")
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
         note = QLabel(
             "Xóa logo cố định ở bất kỳ góc nào bằng cách khoanh vùng nhỉnh hơn logo. "
             "Hòa nền có thể còn vệt trên cảnh nhiều chi tiết. Hình dưới minh họa vị trí; "
             "kết quả áp dụng khi xuất MP4, không sửa phim gốc."
         )
         note.setWordWrap(True)
-        layout.addWidget(note)
+        outer.addWidget(note)
         self.preview = MaskPreview(image)
-        layout.addWidget(self.preview)
-        band = cleanup.get("subtitle_band") or {"height": 22, "bottom": 0}
+        outer.addWidget(self.preview)
+        controls = QWidget()
+        layout = QVBoxLayout(controls)
+        band = cleanup.get("subtitle_band") or {"height": 12, "bottom": 5, "mode": "blur"}
         self.band = QGroupBox("Che chữ Trung và đặt vietsub lên vùng che")
         self.band.setCheckable(True)
         self.band.setChecked(bool(cleanup.get("subtitle_band")))
         form = QFormLayout(self.band)
-        self.band_height = self.percent(band["height"], 10, 45)
+        self.band_height = self.percent(band["height"], 2, 45)
         self.band_bottom = self.percent(band["bottom"], 0, 55)
         form.addRow("Chiều cao vùng che", self.band_height)
         form.addRow("Cách đáy phim", self.band_bottom)
+        self.band_mode = QComboBox()
+        self.band_mode.addItem("Làm mờ (blur)", "blur")
+        self.band_mode.addItem("Che nền đen", "black")
+        self.band_mode.setCurrentIndex(max(0, self.band_mode.findData(band.get("mode", "black"))))
+        form.addRow("Cách che chữ", self.band_mode)
         layout.addWidget(self.band)
+        self.branding = QGroupBox("Gắn logo MÂY SUB")
+        self.branding.setCheckable(True)
+        self.branding.setChecked(bool(cleanup.get("branding")))
+        branding = cleanup.get("branding") or {"width": 16, "corner": "tr", "margin": 2}
+        form = QFormLayout(self.branding)
+        self.brand_corner = QComboBox()
+        for title, corner in (("Trên phải", "tr"), ("Trên trái", "tl"), ("Dưới phải", "br"), ("Dưới trái", "bl")):
+            self.brand_corner.addItem(title, corner)
+        self.brand_corner.setCurrentIndex(max(0, self.brand_corner.findData(branding["corner"])))
+        self.brand_width = self.percent(branding["width"], 4, 40)
+        self.brand_margin = self.percent(branding["margin"], 0, 15)
+        form.addRow("Vị trí", self.brand_corner)
+        form.addRow("Chiều rộng logo", self.brand_width)
+        form.addRow("Cách mép", self.brand_margin)
+        layout.addWidget(self.branding)
         self.logo = QGroupBox("Xóa logo · kéo khoanh vùng trên hình xem trước")
         self.logo.setCheckable(True)
         self.logo.setChecked(bool(cleanup.get("logos")))
@@ -146,15 +189,24 @@ class CleanupDialog(QDialog):
             self.fields[key] = field
             form.addRow(title, field)
         layout.addWidget(self.logo)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(controls)
+        scroll.setMinimumHeight(160)
+        outer.addWidget(scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
+        self.resize(650, min(780, self.screen().availableGeometry().height() - 60))
         self.band.toggled.connect(self.refresh)
         self.logo.toggled.connect(self.refresh)
         self.logo_mode.currentIndexChanged.connect(self.refresh)
+        self.band_mode.currentIndexChanged.connect(self.refresh)
+        self.branding.toggled.connect(self.refresh)
+        self.brand_corner.currentIndexChanged.connect(self.refresh)
         self.corner.activated.connect(self.select_corner)
-        for field in (self.band_height, self.band_bottom, *self.fields.values()):
+        for field in (self.band_height, self.band_bottom, self.brand_width, self.brand_margin, *self.fields.values()):
             field.valueChanged.connect(self.refresh)
         self.preview.selected.connect(self.select_logo)
         self.refresh()
@@ -191,7 +243,11 @@ class CleanupDialog(QDialog):
     def value(self):
         result = {}
         if self.band.isChecked():
-            result["subtitle_band"] = {"height": self.band_height.value(), "bottom": self.band_bottom.value()}
+            result["subtitle_band"] = {"height": self.band_height.value(), "bottom": self.band_bottom.value(),
+                                       "mode": self.band_mode.currentData()}
+        if self.branding.isChecked():
+            result["branding"] = {"width": self.brand_width.value(), "corner": self.brand_corner.currentData(),
+                                  "margin": self.brand_margin.value()}
         if self.logo.isChecked():
             result["logo_mode"] = self.logo_mode.currentData()
             result["logos"] = [{key: field.value() for key, field in self.fields.items()}]

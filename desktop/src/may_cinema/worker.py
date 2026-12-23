@@ -54,6 +54,7 @@ def main() -> int:
                 config["original_volume"],
                 config["burn"],
                 cleanup=config.get("cleanup"),
+                video_bitrate_mbps=config.get("video_bitrate_mbps"),
             )
             emit({"event": "exported", "path": config["target"]})
         else:
