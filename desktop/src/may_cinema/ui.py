@@ -918,7 +918,7 @@ def configure_application(app: QApplication) -> None:
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "icon.svg")))
 
 
-def run_app() -> int:
+def run_app(resume_config: dict | None = None) -> int:
     app = QApplication(sys.argv)
     configure_application(app)
     window = MainWindow()
@@ -926,4 +926,6 @@ def run_app() -> int:
     frame = window.frameGeometry()
     frame.moveCenter(window.screen().availableGeometry().center())
     window.move(frame.topLeft())
+    if resume_config:
+        QTimer.singleShot(0, lambda: window._start_job(resume_config))
     return app.exec()

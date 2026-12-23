@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 import json
 import tempfile
 import time
@@ -255,6 +256,13 @@ def assemble_narration(
 
 
 def generate(config: dict, report: Report, publish) -> None:
+    resume_project = Path(config["resume_project"]) if config.get("resume_project") else None
+    completed = 0
+    if resume_project:
+        resumed_source, resumed_duration, resumed_cues = load_project(resume_project)
+        completed = resume_position(resume_project, config.get("completed"))
+        if resumed_source.resolve() != Path(config["source"]).resolve():
+            raise ValueError("Phim không khớp dự án cần tiếp tục.")
     source = Path(config["source"]).resolve()
     info = probe(source)
     if not info["has_video"] or not info["has_audio"]:
@@ -262,24 +270,41 @@ def generate(config: dict, report: Report, publish) -> None:
     workspace = create_workspace(Path(config["output"]), source)
     publish({"event": "workspace", "path": str(workspace)})
     warnings = []
-    memory = FilmMemory.from_dict(config.get("memory"))
-    cues = transcribe(
-        source,
-        workspace,
-        config["model"],
-        config["language"],
-        report,
-        memory,
-        speakers=config.get("speakers", False),
-        max_speakers=config.get("max_speakers", 12),
-        warnings=warnings,
+    if resume_project:
+        if abs(resumed_duration - info["duration"]) > 1:
+            raise ValueError("Thời lượng phim đã thay đổi; không thể tiếp tục checkpoint.")
+        memory, cues = load_memory(resume_project), resumed_cues
+        report(f"Tiếp tục từ câu {completed + 1} / {len(cues)}; giữ các câu đã dịch.", 0.73)
+    else:
+        memory = FilmMemory.from_dict(config.get("memory"))
+        cues = transcribe(
+            source,
+            workspace,
+            config["model"],
+            config["language"],
+            report,
+            memory,
+            speakers=config.get("speakers", False),
+            max_speakers=config.get("max_speakers", 12),
+            warnings=warnings,
+        )
+    atomic_text(
+        workspace / "job-settings.json",
+        json.dumps(
+            {k: v for k, v in config.items() if k not in {"resume_project", "completed"}}, ensure_ascii=False
+        ),
     )
     for cue in cues:
         cue.end = min(cue.end, info["duration"])
     save_subtitles(workspace, source, info["duration"], cues, memory)
     publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
     if config.get("context", True) and config["language"] != "vi":
-        refine_context(cues, memory, workspace, source, info["duration"], report, warnings)
+        if resume_project:
+            refine_context(
+                cues, memory, workspace, source, info["duration"], report, warnings, start_index=completed
+            )
+        else:
+            refine_context(cues, memory, workspace, source, info["duration"], report, warnings)
         publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
     narration = None
     if config.get("narration", True):
@@ -323,17 +348,48 @@ def generate(config: dict, report: Report, publish) -> None:
     )
 
 
-def refine_context(cues, memory, workspace, source, duration, report, warnings):
+def resume_position(project: Path, explicit: int | None = None) -> int:
+    data = json.loads(project.read_text(encoding="utf-8"))
+    if explicit is None:
+        state = json.loads((project.parent / "context-progress.json").read_text(encoding="utf-8"))
+        if state["project_sha256"] != hashlib.sha256(project.read_bytes()).hexdigest():
+            raise ValueError("Phụ đề đã thay đổi sau checkpoint; không tự bỏ qua câu.")
+        explicit = state["completed"]
+    if type(explicit) is not int or not 0 <= explicit <= len(data["cues"]):
+        raise ValueError("Mốc tiếp tục không hợp lệ.")
+    return explicit
+
+
+def refine_context(cues, memory, workspace, source, duration, report, warnings, *, start_index=0):
     translator = None
+
+    def checkpoint():
+        save_subtitles(workspace, source, duration, cues, memory)
+        atomic_text(
+            workspace / "context-progress.json",
+            json.dumps(
+                {
+                    "completed": translator.completed_cues if translator else start_index,
+                    "project_sha256": hashlib.sha256(
+                        (workspace / "project.may.json").read_bytes()
+                    ).hexdigest(),
+                }
+            ),
+        )
+
     try:
+        checkpoint()
+        if start_index == len(cues):
+            return
         report("Nạp AI nhớ ngữ cảnh. Lần đầu cần tải model khoảng 1.3 GB…", 0.72)
         translator = ContextTranslator(lambda msg, _: report(msg, 0.72))
         translator.translate(
             cues,
             memory,
             lambda msg, f: report(msg, 0.73 + 0.16 * f),
-            lambda: save_subtitles(workspace, source, duration, cues, memory),
+            checkpoint,
             warnings,
+            start_index=start_index,
         )
     except Exception as error:
         warnings.append(f"AI ngữ cảnh chưa hoàn thành; giữ bản dịch nhanh cho các câu còn lại: {error}")
@@ -367,11 +423,21 @@ def write_quality_report(workspace, cues, memory, warnings):
 
 
 def save_voice_info(workspace: Path) -> None:
-    atomic_text(workspace / "narration-settings.json", json.dumps(
-        {"voice": DEFAULT_VOICE, "engine": "VieNeu-TTS v3 Turbo", "backend": "onnx",
-         "mode": "single", "model_sample_rate": 48000, "timeline_sample_rate": 22050},
-        ensure_ascii=False, indent=2,
-    ))
+    atomic_text(
+        workspace / "narration-settings.json",
+        json.dumps(
+            {
+                "voice": DEFAULT_VOICE,
+                "engine": "VieNeu-TTS v3 Turbo",
+                "backend": "onnx",
+                "mode": "single",
+                "model_sample_rate": 48000,
+                "timeline_sample_rate": 22050,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+    )
 
 
 def dub_project(config: dict, report: Report, publish) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 from .characters import EMOTIONS, FilmMemory
@@ -92,7 +93,13 @@ class ContextTranslator:
         target = model_dir() / "context" / CONTEXT_FILE
         download(CONTEXT_URL, target, report)
         self.model = Llama(
-            model_path=str(target), n_ctx=8192, n_threads=2, n_batch=128, chat_format="chatml", verbose=False
+            model_path=str(target),
+            n_ctx=8192,
+            n_threads=max(1, min(8, (os.cpu_count() or 2) // 2)),
+            n_threads_batch=max(1, min(8, (os.cpu_count() or 2) // 2)),
+            n_batch=512,
+            chat_format="chatml",
+            verbose=False,
         )
 
     def batch(self, payload: dict, indices: list[int]) -> dict[int, dict]:
@@ -155,12 +162,20 @@ class ContextTranslator:
         report: Report,
         checkpoint=lambda: None,
         warnings: list[str] | None = None,
+        *,
+        start_index: int = 0,
+        batch_size: int = 8,
     ):
         memory.validate()
+        if type(start_index) is not int or not 0 <= start_index <= len(cues):
+            raise ValueError("Mốc tiếp tục không hợp lệ.")
+        if not 1 <= batch_size <= 8:
+            raise ValueError("Kích thước nhóm câu không hợp lệ.")
+        self.completed_cues = start_index
         if any(not c.source.strip() for c in cues):
             raise ValueError("Thiếu thoại nguồn. Nhận thoại từ phim trước khi dịch theo ngữ cảnh.")
-        for start in range(0, len(cues), 4):
-            end = min(len(cues), start + 4)
+        for start in range(start_index, len(cues), batch_size):
+            end = min(len(cues), start + batch_size)
             result = None
             error = None
             for _ in range(2):
@@ -173,6 +188,8 @@ class ContextTranslator:
                 if warnings is None:
                     raise ValueError(f"Không dịch được câu {start + 1}–{end}: {error}")
                 warnings.append(f"Câu {start + 1}–{end}: giữ bản dịch nhanh sau 2 lần thử AI ngữ cảnh.")
+                self.completed_cues = end
+                checkpoint()
                 report(f"Đã dùng bản dịch dự phòng cho câu {start + 1}–{end}", end / len(cues))
                 continue
             for index, value in result.items():
@@ -180,6 +197,7 @@ class ContextTranslator:
                 cues[index].emotion = grounded_emotion(cues[index].source, value["emotion"])
             if getattr(self, "last_summary", ""):
                 memory.scene_memory = self.last_summary
+            self.completed_cues = end
             checkpoint()
             report(f"Dịch theo hồ sơ nhân vật: {end} / {len(cues)} câu", end / len(cues))
 

@@ -8,7 +8,14 @@ def main() -> int:
     parser.add_argument("--model", choices=["tiny", "base", "small"], default="base")
     parser.add_argument("--language", default="auto")
     parser.add_argument("--fast", action="store_true", help="Bỏ qua AI ngữ cảnh, dùng bản dịch nhanh")
+    parser.add_argument("--resume-job", type=Path, help="Tiếp tục tác vụ từ checkpoint đã lưu")
     args = parser.parse_args()
+    if args.resume_job:
+        import json
+
+        from .ui import run_app
+
+        return run_app(json.loads(args.resume_job.read_text(encoding="utf-8")))
     if args.video:
         from .core.voice import configure_voice_cache
 
