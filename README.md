@@ -1,5 +1,8 @@
 # Mây Cinema
 
+**Mây Player** nằm riêng trong [`apk-runner/`](apk-runner/README.md): thư viện game, cài APK và chơi
+trong cùng cửa sổ; Android chạy nền. Mở bằng `Run-APK-Runner.cmd` hoặc `npm run apk`.
+
 App desktop mở file phim, tạo **phụ đề tiếng Việt và giọng thuyết minh**, chỉnh phụ đề, xem thử rồi xuất MP4. Phần phát triển mới nằm trong `desktop/`.
 
 ## Mở app trên Windows

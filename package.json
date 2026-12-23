@@ -2,6 +2,8 @@
   "name": "may-workspace",
   "private": true,
   "scripts": {
+    "apk": "python apk-runner/main.py",
+    "apk:test": "python -m unittest discover -s apk-runner/tests -v",
     "desktop": "uv run --project desktop may-cinema",
     "desktop:setup": "uv sync --project desktop --python 3.12 --locked",
     "desktop:test": "uv run --project desktop pytest desktop/tests -q",

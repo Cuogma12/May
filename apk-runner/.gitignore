@@ -1,0 +1,5 @@
+*.apk
+*.apks
+*.xapk
+dist/
+build/
