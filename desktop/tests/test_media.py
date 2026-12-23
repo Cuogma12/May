@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from may_cinema.core.media import export_video, probe, run, tempo_filters
+from may_cinema.core.media import cleanup_filters, export_video, probe, run, tempo_filters
 from may_cinema.core.subtitles import Cue, srt_text
 from may_cinema.pipeline import assemble_narration, audio_chunks, create_workspace
 
@@ -73,6 +73,82 @@ def test_export_will_not_overwrite_input_or_existing_file(tmp_path, film):
     with pytest.raises(ValueError, match="tồn tại"):
         export_video(film, subtitles, film, None, 1, False)
     assert film.read_bytes() == before
+
+
+@pytest.mark.parametrize("burn", [True, False])
+def test_export_masks_logo_and_draws_vietsub_over_subtitle_band(tmp_path, film, burn):
+    import av
+    import numpy as np
+
+    source = tmp_path / "logo.mp4"
+    run([
+        "ffmpeg", "-nostdin", "-v", "error", "-i", str(film),
+        "-vf", "drawbox=x=240:y=0:w=80:h=36:color=white:t=fill",
+        "-c:v", "libx264", "-c:a", "copy", str(source),
+    ])
+    subtitles = tmp_path / "vietsub.srt"
+    subtitles.write_text(srt_text([Cue(0, 3, "Xin chào!")]), encoding="utf-8")
+    target = tmp_path / "masked.mp4"
+    cleanup = {"logos": [{"x": 75, "y": 0, "width": 25, "height": 20}]}
+    if burn:
+        cleanup["subtitle_band"] = {"height": 30, "bottom": 0}
+    export_video(source, subtitles, target, None, 1, burn, cleanup=cleanup)
+    with av.open(str(source)) as container:
+        original = next(container.decode(video=0)).to_ndarray(format="rgb24")
+    with av.open(str(target)) as container:
+        result = next(container.decode(video=0)).to_ndarray(format="rgb24")
+    assert original[15, 270].min() > 230
+    assert result[15, 270].max() < 20
+    assert result[50, 20, 2] > 80  # Unmasked scene remains blue.
+    if burn:
+        assert result[160, 10].max() < 20
+        assert np.count_nonzero(result[130:175, 80:240].min(axis=2) > 180) > 10
+    assert source.is_file() and not list(tmp_path.glob("*.partial.mp4"))
+
+
+@pytest.mark.parametrize("cleanup,burn", [
+    ({"subtitle_band": {"height": 22, "bottom": 0}}, False),
+    ({"subtitle_band": {"height": 40, "bottom": 80}}, True),
+    ({"logos": [{"x": 90, "y": 0, "width": 20, "height": 10}]}, True),
+    ({"logos": [{"x": float("nan"), "y": 0, "width": 20, "height": 10}]}, True),
+])
+def test_invalid_cleanup_rejected(cleanup, burn):
+    with pytest.raises(ValueError):
+        cleanup_filters(cleanup, burn)
+
+
+@pytest.mark.parametrize("x,y", [(10, 10), (260, 10), (10, 140), (260, 140)])
+def test_delogo_restores_flat_background_in_each_corner(tmp_path, film, x, y):
+    import av
+
+    source = tmp_path / "corner-logo.mp4"
+    run([
+        "ffmpeg", "-nostdin", "-v", "error", "-i", str(film),
+        "-vf", f"drawbox=x={x}:y={y}:w=40:h=20:color=white:t=fill",
+        "-c:v", "libx264", "-c:a", "copy", str(source),
+    ])
+    subtitles = tmp_path / "vietsub.srt"
+    subtitles.write_text(srt_text([Cue(0, 3, "Xin chào")]), encoding="utf-8")
+    cleanup = {
+        "logo_mode": "delogo",
+        "logos": [{"x": (x - 5) / 320 * 100, "y": (y - 5) / 180 * 100,
+                   "width": 50 / 320 * 100, "height": 30 / 180 * 100}],
+    }
+    target = tmp_path / "removed.mp4"
+    export_video(source, subtitles, target, None, 1, False, cleanup=cleanup)
+    with av.open(str(target)) as container:
+        frame = next(container.decode(video=0)).to_ndarray(format="rgb24")
+    pixel = frame[y + 10, x + 20]
+    assert pixel[0] < 20 and pixel[1] < 20 and 90 < pixel[2] < 160
+    assert frame[70, 150, 2] > 90
+
+
+def test_delogo_clamps_selection_at_frame_edges():
+    filters = cleanup_filters(
+        {"logo_mode": "delogo", "logos": [{"x": 0, "y": 0, "width": 100, "height": 100}]},
+        False, 320, 180,
+    )
+    assert filters == ["delogo=x=1:y=1:w=318:h=178:show=0"]
 
 
 def test_narration_fits_long_speech_preserves_gaps_and_duration(tmp_path):

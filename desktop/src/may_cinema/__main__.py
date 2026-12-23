@@ -10,6 +10,9 @@ def main() -> int:
     parser.add_argument("--fast", action="store_true", help="Bỏ qua AI ngữ cảnh, dùng bản dịch nhanh")
     args = parser.parse_args()
     if args.video:
+        from .core.voice import configure_voice_cache
+
+        configure_voice_cache()
         from .pipeline import generate
         from .worker import emit, report
 

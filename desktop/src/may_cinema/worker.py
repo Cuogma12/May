@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .core.media import Cancelled, export_video
+from .core.voice import configure_voice_cache
 from .pipeline import dub_project, generate, retranslate_project
 
 
@@ -20,6 +21,7 @@ def report(message: str, fraction: float) -> None:
 
 
 def main() -> int:
+    configure_voice_cache()
     def cancel(*_):
         raise Cancelled()
 
@@ -29,6 +31,15 @@ def main() -> int:
         action = config["action"]
         if action == "generate":
             generate(config, report, emit)
+        elif action == "douyin_scan":
+            from .core.douyin import discover
+
+            episodes = discover(config["links"], config.get("cookiefile", ""), report)
+            emit({"event": "douyin_list", "episodes": episodes})
+        elif action == "douyin_series":
+            from .series import run_series
+
+            run_series(config, report, emit)
         elif action == "dub":
             dub_project(config, report, emit)
         elif action == "retranslate":
@@ -42,6 +53,7 @@ def main() -> int:
                 Path(config["narration"]) if config.get("narration") else None,
                 config["original_volume"],
                 config["burn"],
+                cleanup=config.get("cleanup"),
             )
             emit({"event": "exported", "path": config["target"]})
         else:

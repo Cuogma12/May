@@ -9,9 +9,10 @@ from pathlib import Path
 
 from .core.characters import FilmMemory
 from .core.context import ContextTranslator
-from .core.engines import CharacterNarrator, LocalTranslator, Narrator, Report, load_whisper
+from .core.engines import LocalTranslator, Report, load_whisper
 from .core.media import extract_audio, probe, run, tempo_filters
 from .core.subtitles import Cue, atomic_text, load_memory, load_project, save_project, srt_text, validate_cues
+from .core.voice import DEFAULT_VOICE, SingleVoiceNarrator
 
 
 def create_workspace(parent: Path, source: Path) -> Path:
@@ -269,7 +270,7 @@ def generate(config: dict, report: Report, publish) -> None:
         config["language"],
         report,
         memory,
-        speakers=config.get("speakers", True),
+        speakers=config.get("speakers", False),
         max_speakers=config.get("max_speakers", 12),
         warnings=warnings,
     )
@@ -282,12 +283,8 @@ def generate(config: dict, report: Report, publish) -> None:
         publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
     narration = None
     if config.get("narration", True):
-        report("Chuẩn bị giọng đọc riêng cho từng người nói…", 0.91)
-        try:
-            narrator = CharacterNarrator(memory, lambda msg, _: report(msg, 0.91))
-        except Exception as error:
-            warnings.append(f"Không nạp được giọng nhân vật; dùng giọng mặc định: {error}")
-            narrator = Narrator(lambda msg, _: report(msg, 0.91))
+        report(f"Chuẩn bị một giọng {DEFAULT_VOICE} cho toàn bộ phim…", 0.91)
+        narrator = SingleVoiceNarrator(lambda msg, _: report(msg, 0.91))
         narration = workspace / "narration.wav"
         assemble_narration(
             cues,
@@ -299,6 +296,7 @@ def generate(config: dict, report: Report, publish) -> None:
             borrow_gaps=True,
         )
         publish({"event": "narration", "path": str(narration)})
+        save_voice_info(workspace)
         del narrator
         gc.collect()
     if config.get("auto_export", True):
@@ -313,6 +311,7 @@ def generate(config: dict, report: Report, publish) -> None:
             narration,
             config.get("original_volume", 0.18),
             config.get("burn", True),
+            cleanup=config.get("cleanup"),
         )
         publish({"event": "exported", "path": str(target)})
     write_quality_report(workspace, cues, memory, warnings)
@@ -367,6 +366,14 @@ def write_quality_report(workspace, cues, memory, warnings):
     )
 
 
+def save_voice_info(workspace: Path) -> None:
+    atomic_text(workspace / "narration-settings.json", json.dumps(
+        {"voice": DEFAULT_VOICE, "engine": "VieNeu-TTS v3 Turbo", "backend": "onnx",
+         "mode": "single", "model_sample_rate": 48000, "timeline_sample_rate": 22050},
+        ensure_ascii=False, indent=2,
+    ))
+
+
 def dub_project(config: dict, report: Report, publish) -> None:
     project = Path(config["project"])
     source, duration, cues = load_project(project)
@@ -376,9 +383,10 @@ def dub_project(config: dict, report: Report, publish) -> None:
     memory = load_memory(project)
     for cue in cues:
         memory.ensure(cue.speaker)
-    narrator = CharacterNarrator(memory, lambda msg, _: report(msg, 0.02))
+    narrator = SingleVoiceNarrator(lambda msg, _: report(msg, 0.02))
     warnings = []
     assemble_narration(cues, duration, target, narrator, report, warnings, borrow_gaps=True)
+    save_voice_info(project.parent)
     write_quality_report(project.parent, cues, memory, warnings)
     publish({"event": "narration", "path": str(target)})
     report("Đã tạo xong thuyết minh.", 1)

@@ -21,9 +21,45 @@ Cần Windows 10/11, Python **3.12** (uv có thể tải nếu máy chưa có), 
 2. Giữ **Kèm thuyết minh** nếu muốn có giọng Việt, rồi bấm **Dịch & xuất phim tự động**.
 3. Đợi hoàn tất → **Mở thư mục** để lấy `phim-vietsub.mp4`, `vietsub.srt` và `narration.wav`.
 
-App tự nhận người nói, gán giọng, dịch với ngữ cảnh, căn thời gian và xuất phim; không yêu cầu nhập tên nhân vật hay duyệt từng câu. Màn hình chính giữ flow ngắn theo hướng pyVideoTrans. **Xem phụ đề** và **Tùy chọn nâng cao** chỉ dành cho khi muốn can thiệp.
+App dịch với ngữ cảnh, đọc bằng **một giọng Ngọc Huyền xuyên suốt**, căn thời gian và xuất phim;
+không yêu cầu nhập tên nhân vật hay duyệt từng câu. Giọng dùng preset VieNeu-TTS v3 Turbo,
+cùng engine ONNX/CPU với mẫu nghe thử số 02. Mặc định tắt phân biệt người nói để bỏ bước phân vai.
+Nếu bật lại nhận người nói trong tùy chọn nâng cao, giọng đọc vẫn giữ Ngọc Huyền.
+**Xem phụ đề** và **Tùy chọn nâng cao** dành cho khi muốn can thiệp.
+
+Giọng Ngọc Huyền áp dụng cho video mới, từng tập Douyin và nút **Tạo thuyết minh** từ dự án/SRT.
+Nếu không nạp được giọng, app giữ phụ đề và báo lỗi, không tự đổi sang giọng khác.
+File `narration-settings.json` cạnh bản xuất ghi engine và giọng đã sử dụng. Video/giọng đã xuất trước đó được giữ nguyên.
 
 Có sẵn phụ đề tiếng Việt? Mở phim → **Nhập SRT** → **Tạo thuyết minh**. Không cần nhận thoại/dịch lại.
+
+### Tải và dịch nhiều tập Douyin
+
+Bấm **Tải bộ Douyin…**, dán các link tập theo thứ tự (có thể dán cả đoạn chia sẻ), rồi **Đọc danh sách tập**.
+Danh sách cho phép bỏ chọn và kéo đổi thứ tự. Bấm **Tải & dịch các tập đã chọn** để tải, dịch,
+thuyết minh theo tùy chọn hiện tại và tự xuất MP4 từng tập. **Mở thư mục** mở thư mục cả bộ.
+
+Mỗi tập có video gốc, dự án, SRT và MP4 riêng. Hàng đợi `hang-doi.json` ghi trạng thái từng tập;
+nếu lỗi hoặc đóng app giữa chừng, chọn **Tiếp tục bộ đang dở…** và mở file đó. Các tập đã hoàn thành
+được bỏ qua, video đã tải được dùng lại; tập đang dịch dở sẽ dịch lại vào phiên bản mới, giữ dự án cũ.
+Một tập lỗi không ngăn các tập sau; app chỉ báo hoàn thành cả bộ khi mọi tập đã xuất được MP4.
+
+Bộ tải dùng yt-dlp, hỗ trợ tùy chọn file cookies Netscape do người dùng chọn, không tự đọc cookie trình duyệt.
+Trang tác giả/tìm kiếm không được tải hàng loạt. Link tuyển tập chỉ dùng được nếu yt-dlp đọc được danh sách;
+link một tập chưa tự tìm các tập cùng bộ. Link mẫu Douyin thực tế bị bộ tải báo cần cookies;
+chưa xác định do phiên truy cập hay giới hạn của bộ tải. Luồng mới được kiểm tra bằng dữ liệu mô phỏng,
+chưa xác nhận tải được video mẫu hoặc nguyên tuyển tập.
+Nếu Douyin từ chối hoặc link tuyển tập chưa được hỗ trợ, app báo lỗi; có thể cung cấp cookies hoặc nhập link từng tập.
+
+### Che chữ Trung và xóa logo đã dính vào hình
+
+Mở phim, phát rồi tạm dừng tại khung hình có chữ/logo. Bấm **Che chữ Trung / logo…**:
+
+- Bật **Che chữ Trung và đặt vietsub lên vùng che**, chỉnh chiều cao và khoảng cách từ đáy để phủ hết chữ gốc.
+- Bật **Xóa logo**, chọn **Hòa nền xung quanh**, kéo khoanh vùng nhỉnh hơn logo hoặc dùng **Chọn nhanh góc** (trên/dưới, trái/phải). Có thể chọn che màu đen nếu muốn phủ kín vùng đó.
+- Bấm **OK**, rồi dịch và xuất tự động hoặc xuất lại MP4 từ dự án có phụ đề.
+
+Dải che chữ Trung là màu đen; chữ Việt được vẽ sau vùng che. Xóa logo bằng hòa nền nội suy từ các điểm ảnh quanh vùng chọn, có thể còn vệt trên cảnh nhiều chi tiết; không bảo đảm khôi phục hình gốc. Vùng chọn cố định suốt video, không tự tìm hoặc bám logo di chuyển. Phim gốc được giữ nguyên. Hình xem trước chỉ minh họa vị trí; kết quả được áp dụng khi xuất MP4.
 
 ## Những gì đã làm
 
@@ -32,7 +68,7 @@ Có sẵn phụ đề tiếng Việt? Mở phim → **Nhập SRT** → **Tạo t
 - Dịch Anh → Việt bằng model Argos/OPUS-MT chạy CTranslate2 int8.
 - Nhận người nói bằng CAM++/ONNX, lưu nhãn nhân vật xuyên phim; dùng câu dài làm mốc trước khi gán câu ngắn.
 - Qwen3 1.7B chạy local: đọc các câu trước/sau, hồ sơ và tóm tắt ngữ cảnh để dịch. Tự thử lại khi đầu ra sai, dùng bản dịch nhanh dự phòng khi cần.
-- Giọng Piper Việt hiện đại, tự gán các preset âm sắc cho nhân vật; căn timeline và tận dụng tối đa 0.8 giây khoảng lặng sau câu.
+- Giọng Ngọc Huyền của VieNeu-TTS v3 Turbo chạy ONNX/CPU, không cần CUDA; căn timeline và tận dụng tối đa 0.8 giây khoảng lặng sau câu.
 - Xuất `vietsub.srt`, `narration.wav`, dự án `project.may.json`; mở lại và sửa tiếp.
 - Xuất MP4 H.264/AAC: gắn chữ vào hình hoặc thêm track phụ đề tiếng Việt, trộn thuyết minh với âm thanh gốc.
 - Job AI/FFmpeg chạy trong tiến trình riêng, có tiến độ và hủy; tự xuất MP4, kết quả lưu vào thư mục mới và có báo cáo `quality-report.json`.
@@ -41,7 +77,7 @@ Model cần Internet ở lần tải đầu. Sau khi đã tải model tương �
 
 ## Giới hạn bản đầu
 
-- Nhãn người nói là dự đoán, chưa nhận danh tính từ khuôn mặt. Các preset mặc định là biến thể âm sắc từ cùng giọng Việt, không phải clone giọng diễn viên. Không có lip sync.
+- Nhãn người nói là dự đoán, chưa nhận danh tính từ khuôn mặt. Thuyết minh dùng một preset Ngọc Huyền, không clone diễn viên và không có lip sync.
 - Tốc độ/âm lượng có điều chỉnh theo gợi ý sắc thái từ chữ; chưa tái tạo cảm xúc giọng gốc. Mặc định giữ trung tính nếu không có dấu hiệu rõ.
 - Whisper chuyển phim ngôn ngữ khác sang tiếng Anh trước khi dịch sang Việt; có thể mất sắc thái. Chọn **Tiếng Việt (giữ lời thoại)** nếu phim đã nói tiếng Việt.
 - Model dịch nhỏ ưu tiên chạy trên máy; tên riêng, xưng hô và thoại phức tạp có thể sai. Chạy hoàn toàn tự động không đồng nghĩa bảo đảm đúng nội dung 100%.

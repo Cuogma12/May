@@ -111,7 +111,97 @@ def test_one_click_defaults_need_no_character_dialog_or_manual_review(window, tm
     window._start_job = configs.append
     window.start_generation()
     assert len(configs) == 1
-    assert all(configs[0][key] for key in ["speakers", "context", "narration", "auto_export"])
+    assert all(configs[0][key] for key in ["context", "narration", "auto_export"])
+    assert configs[0]["speakers"] is False
+
+
+def test_douyin_review_selection_and_order_and_empty_selection(window):
+    from PySide6.QtCore import Qt
+
+    from may_cinema.douyin_dialog import DouyinDialog, EpisodeDialog
+
+    assert window.douyin_button.parent() is not window.advanced
+    assert not window.douyin_button.isHidden()
+    window.process = object()
+    window._refresh()
+    assert not window.douyin_button.isEnabled()
+    window.process = None
+    window._refresh()
+    dialog = DouyinDialog(window)
+    dialog.text.setPlainText('https://www.douyin.com/user/example')
+    dialog.submit()
+    assert 'tác giả' in dialog.error.text()
+    episodes = [{'id': str(i), 'title': f'Tập {i}', 'url': f'https://www.douyin.com/video/{i}'}
+                for i in (3, 1, 2)]
+    review = EpisodeDialog(episodes, window)
+    first = review.items.takeItem(0)
+    review.items.insertItem(2, first)
+    review.items.item(0).setCheckState(Qt.CheckState.Unchecked)
+    assert [e['id'] for e in review.selected()] == ['2', '3']
+    for i in range(review.items.count()):
+        review.items.item(i).setCheckState(Qt.CheckState.Unchecked)
+    review.submit()
+    assert 'ít nhất' in review.error.text()
+    dialog.close()
+    review.close()
+
+
+def test_series_events_do_not_replace_current_project_and_partial_is_visible(window, tmp_path):
+    window._worker_event({'event': 'series_started', 'path': str(tmp_path)})
+    assert window.series_root == tmp_path and window.folder_button.isEnabled()
+    window._worker_event({'event': 'series_summary', 'path': str(tmp_path),
+                          'completed': 2, 'failed': 1, 'total': 3})
+    assert '2/3' in window.status.text() and '1 tập lỗi' in window.status.text()
+    assert window.project is None
+
+
+def test_cleanup_dialog_selects_logo_and_passes_options_to_generation(window, tmp_path):
+    from PySide6.QtGui import QImage
+
+    from may_cinema.cleanup_dialog import CleanupDialog
+
+    dialog = CleanupDialog({}, QImage(), window)
+    assert dialog.value() == {}
+    dialog.band.setChecked(True)
+    dialog.logo.setChecked(True)
+    dialog.select_logo({"x": 80, "y": 5, "width": 15, "height": 10})
+    window.cleanup = dialog.value()
+    assert window.cleanup["logos"] == [{"x": 80, "y": 5, "width": 15, "height": 10}]
+    assert window.cleanup["logo_mode"] == "delogo"
+    configs = []
+    window.source = tmp_path / "film.mp4"
+    window._start_job = configs.append
+    window.start_generation()
+    assert configs[0]["cleanup"] == window.cleanup
+    assert configs[0]["burn"]
+    dialog.close()
+
+
+def test_cleanup_preview_mouse_drag_selects_logo(app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+
+    from may_cinema.cleanup_dialog import CleanupDialog
+
+    image = QImage(320, 180, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.blue)
+    dialog = CleanupDialog({}, image)
+    dialog.logo.setChecked(True)
+    dialog.band.setChecked(True)
+    dialog.show()
+    app.processEvents()
+    frame = dialog.preview.image_rect()
+    start = QPoint(round(frame.left() + frame.width() * 0.75), round(frame.top() + frame.height() * 0.05))
+    end = QPoint(round(frame.left() + frame.width() * 0.95), round(frame.top() + frame.height() * 0.2))
+    QTest.mousePress(dialog.preview, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(dialog.preview, end)
+    QTest.mouseRelease(dialog.preview, Qt.MouseButton.LeftButton, pos=end)
+    app.processEvents()
+    rect = dialog.value()["logos"][0]
+    assert abs(rect["x"] - 75) < 1 and abs(rect["y"] - 5) < 1
+    assert abs(rect["width"] - 20) < 1 and abs(rect["height"] - 15) < 1
+    dialog.close()
 
 
 def test_speaker_and_emotion_edits_survive_project_versioning(window, tmp_path):

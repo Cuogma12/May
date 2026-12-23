@@ -68,10 +68,20 @@ def probe(path: Path) -> dict:
     duration = float(data.get("format", {}).get("duration", 0))
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Không đọc được thời lượng phim.")
+    video = next((s for s in data["streams"] if s.get("codec_type") == "video"), {})
+    width, height = video.get("width", 0), video.get("height", 0)
+    rotation = next(
+        (side["rotation"] for side in video.get("side_data_list", []) if "rotation" in side),
+        video.get("tags", {}).get("rotate", 0),
+    )
+    if round(float(rotation)) % 180 == 90:
+        width, height = height, width
     return {
         "duration": duration,
         "has_audio": any(s.get("codec_type") == "audio" for s in data["streams"]),
         "has_video": any(s.get("codec_type") == "video" for s in data["streams"]),
+        "width": width,
+        "height": height,
     }
 
 
@@ -115,9 +125,11 @@ def extract_audio(source: Path, target: Path) -> None:
 
 
 def export_video(
-    source: Path, subtitles: Path, target: Path, narration: Path | None, original_volume: float, burn: bool
+    source: Path, subtitles: Path, target: Path, narration: Path | None, original_volume: float, burn: bool,
+    cleanup: dict | None = None,
 ) -> None:
     info = probe(source)
+    video_filters = cleanup_filters(cleanup, burn, info["width"], info["height"])
     if not info["has_video"]:
         raise ValueError("File đã chọn không có hình ảnh video.")
     if target.exists() or target.resolve() == source.resolve():
@@ -163,8 +175,7 @@ def export_video(
         if burn:
             command += [
                 "-vf",
-                "subtitles=filename=captions.srt:force_style='FontName=Arial,FontSize=22,"
-                "Outline=2,MarginV=24'",
+                ",".join(video_filters),
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -173,6 +184,8 @@ def export_video(
                 "20",
             ]
         else:
+            if video_filters:
+                command += ["-vf", ",".join(video_filters)]
             command += [
                 "-map",
                 f"{sub_index}:0",
@@ -207,3 +220,60 @@ def export_video(
             partial.rename(target)
         finally:
             partial.unlink(missing_ok=True)
+
+
+def cleanup_filters(cleanup: dict | None, burn: bool, frame_width: int = 0, frame_height: int = 0) -> list[str]:
+    cleanup = cleanup or {}
+    filters = []
+    mode = cleanup.get("logo_mode", "black")
+    if mode not in {"black", "delogo"}:
+        raise ValueError("Cách xử lý logo không được hỗ trợ.")
+    band = cleanup.get("subtitle_band")
+    band_filter = None
+    margin = 24
+    if band:
+        if not burn:
+            raise ValueError("Bật gắn phụ đề cứng để đặt vietsub lên vùng che chữ gốc.")
+        height, bottom = float(band["height"]), float(band["bottom"])
+        if not all(math.isfinite(v) for v in (height, bottom)) or not (
+            0 < height <= 100 and bottom >= 0 and bottom + height <= 100 + 1e-6
+        ):
+            raise ValueError("Vùng che phụ đề phải nằm trong khung hình.")
+        band_filter = (
+            f"drawbox=x=0:y=ih*{1 - (bottom + height) / 100:.8f}:w=iw:"
+            f"h=ih*{height / 100:.8f}:color=black:t=fill"
+        )
+        # SRT's libass canvas uses a height of 288; anchor text just above the band's bottom edge.
+        margin = round(bottom * 2.88 + 8)
+    for rect in cleanup.get("logos", []):
+        x, y, width, height = (float(rect[key]) for key in ("x", "y", "width", "height"))
+        if not all(math.isfinite(v) for v in (x, y, width, height)) or not (
+            0 <= x < 100 and 0 <= y < 100 and width > 0 and height > 0
+            and x + width <= 100 + 1e-6 and y + height <= 100 + 1e-6
+        ):
+            raise ValueError("Vùng che logo phải nằm trong khung hình.")
+        if mode == "delogo":
+            if frame_width < 4 or frame_height < 4:
+                raise ValueError("Không đọc được kích thước phim để xóa logo.")
+            # delogo needs a border of surrounding pixels to interpolate the selected area.
+            left = max(1, min(frame_width - 3, math.floor(x * frame_width / 100)))
+            top = max(1, min(frame_height - 3, math.floor(y * frame_height / 100)))
+            right = max(left + 1, min(frame_width - 1, math.ceil((x + width) * frame_width / 100)))
+            bottom = max(top + 1, min(frame_height - 1, math.ceil((y + height) * frame_height / 100)))
+            filters.append(f"delogo=x={left}:y={top}:w={right - left}:h={bottom - top}:show=0")
+        else:
+            filters.append(
+                f"drawbox=x=iw*{x / 100:.8f}:y=ih*{y / 100:.8f}:"
+                f"w=iw*{width / 100:.8f}:h=ih*{height / 100:.8f}:color=black:t=fill"
+            )
+    if band_filter:
+        filters.append(band_filter)
+    if burn:
+        style = (
+            f"FontSize=18,Alignment=2,Outline=1,Shadow=0,MarginV={margin}"
+            if band else "FontSize=22,Outline=2,MarginV=24"
+        )
+        filters.append(
+            f"subtitles=filename=captions.srt:force_style='FontName=Arial,{style}'"
+        )
+    return filters

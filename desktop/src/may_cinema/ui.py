@@ -48,6 +48,7 @@ from .core.subtitles import (
     timestamp,
     validate_cues,
 )
+from .core.voice import DEFAULT_VOICE
 from .pipeline import create_workspace, save_subtitles
 
 STYLE = """
@@ -106,9 +107,20 @@ def button(text: str, callback, primary: bool = False) -> QPushButton:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinMaxButtonsHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
         self.setWindowTitle("Mây Cinema · Vietsub & thuyết minh")
-        self.resize(1160, 820)
-        self.setMinimumSize(860, 660)
+        available = self.screen().availableGeometry()
+        # Leave space for the native title bar, borders and taskbar on small displays.
+        width = max(1, available.width() - 48)
+        height = max(1, available.height() - 64)
+        self.setMinimumSize(min(860, width), min(660, height))
+        self.resize(min(1160, width), min(820, height))
         self.source: Path | None = None
         self.project: Path | None = None
         self.narration: Path | None = None
@@ -125,6 +137,10 @@ class MainWindow(QMainWindow):
         self.cancelled = False
         self.close_after_job = False
         self.output_root = Path.home() / "Videos" / "MayCinema"
+        self.cleanup = {}
+        self.series_root: Path | None = None
+        self.douyin_scan = None
+        self.douyin_cookies = ""
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
@@ -202,6 +218,8 @@ class MainWindow(QMainWindow):
         settings.setContentsMargins(18, 18, 18, 18)
         settings.setSpacing(12)
         settings.addWidget(label("Dịch phim", "heading"))
+        self.douyin_button = button("Tải bộ Douyin…", self.start_douyin)
+        settings.addWidget(self.douyin_button)
         settings.addWidget(label("Dịch sang: Tiếng Việt", "muted"))
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -231,8 +249,10 @@ class MainWindow(QMainWindow):
         self.make_voice = QCheckBox("Kèm thuyết minh")
         self.make_voice.setChecked(True)
         settings.addWidget(self.make_voice)
+        settings.addWidget(label(f"Giọng đọc: {DEFAULT_VOICE} · một giọng xuyên suốt", "muted"))
         self.detect_speakers = QCheckBox("Tự phân biệt người nói")
-        self.detect_speakers.setChecked(True)
+        self.detect_speakers.setChecked(False)
+        self.detect_speakers.setToolTip("Nhận người nói để hỗ trợ dịch; giọng thuyết minh vẫn là Ngọc Huyền.")
         self.context_mode = QCheckBox("AI nhớ ngữ cảnh, xưng hô")
         self.context_mode.setChecked(True)
         self.auto_export = QCheckBox("Tự xuất MP4 khi hoàn tất")
@@ -243,6 +263,8 @@ class MainWindow(QMainWindow):
         self.output_label = label(str(self.output_root), "muted")
         self.output_label.setToolTip(str(self.output_root))
         settings.addWidget(self.output_label)
+        self.cleanup_button = button("Che chữ Trung / logo…", self.edit_cleanup)
+        settings.addWidget(self.cleanup_button)
         self.advanced_toggle = QPushButton("Tùy chọn nâng cao")
         self.advanced_toggle.setCheckable(True)
         settings.addWidget(self.advanced_toggle)
@@ -372,8 +394,10 @@ class MainWindow(QMainWindow):
             self.detect_speakers,
             self.context_mode,
             self.auto_export,
+            self.douyin_button,
         ):
             widget.setEnabled(not busy)
+        self.cleanup_button.setEnabled(not busy)
         self.start_button.setEnabled(self.source is not None and not busy)
         self.import_button.setEnabled(self.source is not None and not busy)
         self.table.setEnabled(not busy)
@@ -385,7 +409,7 @@ class MainWindow(QMainWindow):
         self.cancel_button.setEnabled(busy)
         self.play_button.setEnabled(self.source is not None)
         self.preview_voice.setEnabled(self.narration is not None and not self.dirty)
-        self.folder_button.setEnabled(self.project is not None)
+        self.folder_button.setEnabled(self.project is not None or self.series_root is not None)
         self.count_label.setText(f"Phụ đề  /  {len(self.cues)} câu" + ("  ·  Chưa lưu" if self.dirty else ""))
 
     def _discard_edits(self) -> bool:
@@ -403,6 +427,7 @@ class MainWindow(QMainWindow):
         )
 
     def _set_video(self, path: Path):
+        self.series_root = None
         self.player.stop()
         self.voice_player.stop()
         self.source = path.resolve()
@@ -616,14 +641,68 @@ class MainWindow(QMainWindow):
                 "context": self.context_mode.isChecked(),
                 "auto_export": self.auto_export.isChecked(),
                 "burn": self.burn.isChecked(),
+                "cleanup": self.cleanup,
                 "original_volume": self.background_volume.value() / 100,
                 "memory": self.memory.to_dict(),
             }
         )
 
+    def start_douyin(self):
+        from PySide6.QtWidgets import QDialog
+
+        from .douyin_dialog import DouyinDialog
+
+        if self.process or not self._discard_edits():
+            return
+        dialog = DouyinDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.douyin_cookies = dialog.cookies.text()
+        if dialog.queue:
+            self._start_job({"action": "douyin_series", "queue": dialog.queue,
+                             "cookiefile": self.douyin_cookies})
+        else:
+            self.douyin_scan = None
+            self._start_job({"action": "douyin_scan", "links": dialog.links,
+                             "cookiefile": self.douyin_cookies})
+
+    def _review_douyin(self):
+        from PySide6.QtWidgets import QDialog
+
+        from .douyin_dialog import EpisodeDialog
+
+        episodes, self.douyin_scan = self.douyin_scan, None
+        if not episodes or self.process:
+            return
+        dialog = EpisodeDialog(episodes, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._start_job({
+                "action": "douyin_series", "episodes": dialog.selected(),
+                "output": str(self.output_root), "cookiefile": self.douyin_cookies,
+                "settings": {"model": self.model.currentData(), "language": self.language.currentData(),
+                             "narration": self.make_voice.isChecked(),
+                             "speakers": self.detect_speakers.isChecked(), "context": self.context_mode.isChecked(),
+                             "burn": self.burn.isChecked(), "cleanup": self.cleanup,
+                             "original_volume": self.background_volume.value() / 100},
+            })
+
     def start_dub(self):
         if self.save_edits():
             self._start_job({"action": "dub", "project": str(self.project)})
+
+    def edit_cleanup(self):
+        from PySide6.QtWidgets import QDialog
+
+        from .cleanup_dialog import CleanupDialog
+
+        self.player.pause()
+        image = self.video.videoSink().videoFrame().toImage()
+        dialog = CleanupDialog(self.cleanup, image, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.cleanup = dialog.value()
+            if self.cleanup.get("subtitle_band"):
+                self.burn.setChecked(True)
+            self.cleanup_button.setText("Che chữ / logo · đã bật" if self.cleanup else "Che chữ Trung / logo…")
 
     def start_retranslate(self):
         if self.save_edits():
@@ -671,6 +750,7 @@ class MainWindow(QMainWindow):
                 "target": str(target),
                 "narration": str(self.narration) if self.export_voice.isChecked() else None,
                 "burn": self.burn.isChecked(),
+                "cleanup": self.cleanup,
                 "original_volume": self.background_volume.value() / 100,
             }
         )
@@ -724,6 +804,19 @@ class MainWindow(QMainWindow):
             self._set_narration(Path(event["path"]))
         elif kind == "exported":
             self._status(f"Đã xuất video: {event['path']}")
+        elif kind == "douyin_list":
+            self.douyin_scan = event["episodes"]
+            self._status(f"Đọc được {len(self.douyin_scan)} video; đang chuẩn bị danh sách…")
+        elif kind == "series_started":
+            self.series_root = Path(event["path"])
+            self._refresh()
+        elif kind == "series_episode":
+            if event["status"] == "failed":
+                self._status(f"Tập {event['number']}/{event['total']} lỗi: {event['error']}", True)
+        elif kind == "series_summary":
+            self.series_root = Path(event["path"])
+            self._status(f"Đã xuất {event['completed']}/{event['total']} tập · {event['failed']} tập lỗi",
+                         bool(event["failed"]))
         elif kind == "error":
             self.saw_error = True
             self._status(event["message"], True)
@@ -757,6 +850,8 @@ class MainWindow(QMainWindow):
         if self.close_after_job:
             self.dirty = False
             self.close()
+        elif code == 0 and self.saw_done and not self.saw_error and not self.cancelled and self.douyin_scan:
+            QTimer.singleShot(0, self._review_douyin)
 
     def cancel_job(self):
         if not self.process:
@@ -784,7 +879,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(3000, lambda: process.kill() if self.process is process else None)
 
     def open_folder(self):
-        if self.project:
+        if self.series_root:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.series_root)))
+        elif self.project:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.parent)))
 
     def closeEvent(self, event):
@@ -826,4 +923,7 @@ def run_app() -> int:
     configure_application(app)
     window = MainWindow()
     window.show()
+    frame = window.frameGeometry()
+    frame.moveCenter(window.screen().availableGeometry().center())
+    window.move(frame.topLeft())
     return app.exec()

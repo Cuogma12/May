@@ -12,7 +12,7 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
     monkeypatch.setattr(pipeline, "probe", lambda _: {"duration": 4, "has_video": True, "has_audio": True})
 
     def transcribe(source, workspace, model, language, report, memory, **kwargs):
-        assert kwargs["speakers"]
+        assert kwargs["speakers"] is False
         memory.ensure("speaker_1")
         memory.ensure("speaker_2")
         return [Cue(0, 1, "Một", "One"), Cue(2, 3, "Hai", "Two", speaker="speaker_2")]
@@ -26,18 +26,22 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
         assert kwargs["borrow_gaps"] is True
         target.write_bytes(b"fixture wav")
 
-    def export(source, subtitles, target, narration, volume, burn):
+    def export(source, subtitles, target, narration, volume, burn, **kwargs):
         calls.append("export")
         assert narration.is_file() and subtitles.is_file()
+        assert kwargs["cleanup"] == {"subtitle_band": {"height": 22, "bottom": 0}}
         target.write_bytes(b"fixture mp4")
 
     monkeypatch.setattr(pipeline, "transcribe", transcribe)
     monkeypatch.setattr(pipeline, "refine_context", refine)
-    monkeypatch.setattr(pipeline, "CharacterNarrator", lambda *_: object())
+    monkeypatch.setattr(pipeline, "SingleVoiceNarrator", lambda *_: object())
     monkeypatch.setattr(pipeline, "assemble_narration", assemble)
     monkeypatch.setattr("may_cinema.core.media.export_video", export)
     pipeline.generate(
-        {"source": str(source), "output": str(tmp_path / "out"), "model": "base", "language": "en"},
+        {
+            "source": str(source), "output": str(tmp_path / "out"), "model": "base", "language": "en",
+            "cleanup": {"subtitle_band": {"height": 22, "bottom": 0}},
+        },
         lambda *_: None,
         events.append,
     )
@@ -46,6 +50,45 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
     assert (workspace / "phim-vietsub.mp4").exists()
     assert json.loads((workspace / "quality-report.json").read_text())["cue_count"] == 2
     assert any(e["event"] == "quality" for e in events)
+    assert json.loads((workspace / "narration-settings.json").read_text(encoding="utf-8"))["voice"] == "Ngọc Huyền"
+
+
+def test_voice_load_failure_keeps_subtitles_and_never_exports_another_voice(tmp_path, monkeypatch):
+    source = tmp_path / "film.mp4"
+    source.touch()
+    monkeypatch.setattr(pipeline, "probe", lambda _: {"duration": 4, "has_video": True, "has_audio": True})
+    monkeypatch.setattr(pipeline, "transcribe", lambda *args, **kwargs: [Cue(0, 1, "Xin chào", "Hello")])
+
+    def fail(*_):
+        raise RuntimeError("fixture Ngọc Huyền unavailable")
+
+    monkeypatch.setattr(pipeline, "SingleVoiceNarrator", fail)
+    events = []
+    import pytest
+
+    with pytest.raises(RuntimeError, match="Ngọc Huyền"):
+        pipeline.generate({"source": str(source), "output": str(tmp_path / "out"),
+                           "model": "base", "language": "vi", "context": False},
+                          lambda *_: None, events.append)
+    project = Path(next(e["project"] for e in events if e["event"] == "subtitles"))
+    assert project.is_file() and (project.parent / "vietsub.srt").is_file()
+    assert not any(e["event"] in {"narration", "exported"} for e in events)
+
+
+def test_dub_existing_project_uses_same_single_voice(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.touch()
+    pipeline.save_subtitles(tmp_path, source, 4, [Cue(0, 1, "Một"), Cue(2, 3, "Hai", speaker="speaker_2")])
+    sentinel = object()
+    monkeypatch.setattr(pipeline, "SingleVoiceNarrator", lambda *_: sentinel)
+
+    def assemble(cues, duration, target, narrator, *args, **kwargs):
+        assert narrator is sentinel and len({c.speaker for c in cues}) == 2
+        target.write_bytes(b"fixture")
+
+    monkeypatch.setattr(pipeline, "assemble_narration", assemble)
+    pipeline.dub_project({"project": str(tmp_path / "project.may.json")}, lambda *_: None, lambda _: None)
+    assert json.loads((tmp_path / "narration-settings.json").read_text(encoding="utf-8"))["mode"] == "single"
 
 
 def test_context_load_failure_keeps_subtitles_and_saves_reason(tmp_path, monkeypatch):
