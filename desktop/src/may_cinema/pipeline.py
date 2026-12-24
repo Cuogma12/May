@@ -3,17 +3,18 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import shutil
 import tempfile
 import time
 import wave
 from pathlib import Path
 
 from .core.characters import FilmMemory
-from .core.context import ContextTranslator
+from .core.context import ContextTranslator, context_payload
 from .core.engines import LocalTranslator, Report, load_whisper
 from .core.media import extract_audio, probe, run, tempo_filters
 from .core.subtitles import Cue, atomic_text, load_memory, load_project, save_project, srt_text, validate_cues
-from .core.voice import DEFAULT_VOICE, SingleVoiceNarrator
+from .core.voice import DEFAULT_VOICE, SingleVoiceNarrator, has_untranslated_cjk
 
 
 def create_workspace(parent: Path, source: Path) -> Path:
@@ -35,6 +36,31 @@ def save_subtitles(
 ) -> None:
     atomic_text(workspace / "vietsub.srt", srt_text(cues))
     save_project(workspace / "project.may.json", source, duration, cues, memory)
+
+
+def repair_narration_text(cues, memory, workspace, source, duration, report):
+    indices = [i for i, cue in enumerate(cues) if has_untranslated_cjk(cue.text)]
+    if not indices:
+        return
+    report(f"Dịch nốt {len(indices)} câu còn chữ Trung trước khi tạo thuyết minh…", 0)
+    translator = ContextTranslator(lambda message, _: report(message, 0))
+    try:
+        for n, index in enumerate(indices):
+            payload = context_payload(cues, index, index + 1, memory)
+            payload["translate"][0]["source"] = cues[index].text
+            for attempt in range(2):
+                result = translator.batch(payload, [index])
+                text = result[index]["text"]
+                if not has_untranslated_cjk(text):
+                    break
+                if attempt == 1:
+                    raise ValueError(f"Câu {index + 1} vẫn còn chữ Trung; chưa tạo giọng để tránh mất thoại.")
+            cues[index].text = text
+            save_subtitles(workspace, source, duration, cues, memory)
+            report(f"Đã sửa {n + 1}/{len(indices)} câu chưa dịch.", 0)
+    finally:
+        translator.close()
+        gc.collect()
 
 
 def audio_chunks(audio: Path, target: Path, seconds: int = 300):
@@ -172,11 +198,15 @@ def assemble_narration(
     report: Report,
     warnings: list[str] | None = None,
     borrow_gaps: bool = False,
+    cache_voice: bool = False,
 ) -> None:
     """Stream the timeline to disk; fit every utterance into its own slot without overlap."""
     validate_cues(cues)
     rate, cursor = 22050, 0
     partial = target.with_suffix(".partial.wav")
+    cache = target.parent / ".narration-cache"
+    if cache_voice:
+        cache.mkdir(exist_ok=True)
     try:
         with tempfile.TemporaryDirectory(prefix="may-voice-", dir=target.parent) as temp:
             work = Path(temp)
@@ -196,10 +226,45 @@ def assemble_narration(
                         )
                     _write_silence(output, start_frame - cursor, rate)
                     raw, fitted = work / "raw.wav", work / "fitted.wav"
-                    if hasattr(narrator, "speak_cue"):
-                        narrator.speak_cue(cue, raw)
+                    key = hashlib.sha256(
+                        json.dumps(
+                            {
+                                "version": 1,
+                                "text": cue.text,
+                                "speaker": cue.speaker,
+                                "emotion": cue.emotion,
+                                "voice": getattr(narrator, "voice_name", type(narrator).__name__),
+                            },
+                            sort_keys=True,
+                        ).encode()
+                    ).hexdigest()
+                    cached = cache / f"{key}.wav"
+                    reusable = False
+                    if cache_voice and cached.exists():
+                        try:
+                            with wave.open(str(cached), "rb") as audio:
+                                reusable = (
+                                    audio.getnframes() > 0
+                                    and audio.getnchannels() == 1
+                                    and audio.getsampwidth() == 2
+                                    and len(audio.readframes(audio.getnframes())) == audio.getnframes() * 2
+                                )
+                        except (wave.Error, EOFError, OSError):
+                            pass
+                    if reusable:
+                        shutil.copyfile(cached, raw)
                     else:
-                        narrator.speak(cue.text, raw)
+                        try:
+                            if hasattr(narrator, "speak_cue"):
+                                narrator.speak_cue(cue, raw)
+                            else:
+                                narrator.speak(cue.text, raw)
+                        except (ValueError, RuntimeError) as error:
+                            raise RuntimeError(f"Câu {i + 1}: {error}") from error
+                        if cache_voice:
+                            staging = cached.with_suffix(".tmp")
+                            shutil.copyfile(raw, staging)
+                            staging.replace(cached)
                     with wave.open(str(raw), "rb") as audio:
                         spoken = audio.getnframes() / audio.getframerate()
                     slot = (end_frame - start_frame) / rate
@@ -308,6 +373,8 @@ def generate(config: dict, report: Report, publish) -> None:
         publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
     narration = None
     if config.get("narration", True):
+        repair_narration_text(cues, memory, workspace, source, info["duration"], report)
+        publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
         report(f"Chuẩn bị một giọng {DEFAULT_VOICE} cho toàn bộ phim…", 0.91)
         narrator = SingleVoiceNarrator(lambda msg, _: report(msg, 0.91))
         narration = workspace / "narration.wav"
@@ -319,6 +386,7 @@ def generate(config: dict, report: Report, publish) -> None:
             lambda msg, fraction: report(msg, 0.92 + 0.07 * fraction),
             warnings,
             borrow_gaps=True,
+            cache_voice=True,
         )
         publish({"event": "narration", "path": str(narration)})
         save_voice_info(workspace)
@@ -444,18 +512,56 @@ def save_voice_info(workspace: Path) -> None:
 def dub_project(config: dict, report: Report, publish) -> None:
     project = Path(config["project"])
     source, duration, cues = load_project(project)
+    if any(has_untranslated_cjk(cue.text) for cue in cues):
+        memory = load_memory(project)
+        workspace = create_workspace(project.parent.parent, source)
+        save_subtitles(workspace, source, duration, cues, memory)
+        atomic_text(workspace / "job-settings.json", json.dumps(config, ensure_ascii=False))
+        publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
+        repair_narration_text(cues, memory, workspace, source, duration, report)
+        project = workspace / "project.may.json"
     target = project.parent / "narration.wav"
     if target.exists():
         raise ValueError("Đã có thuyết minh. Lưu phiên bản phụ đề mới trước khi tạo lại.")
+    export_target = project.parent / "phim-vietsub.mp4"
+    if config.get("auto_export") and export_target.exists():
+        raise ValueError("Đã có phim xuất; chọn phiên bản dự án mới để giữ kết quả cũ.")
+    publish({"event": "subtitles", "project": str(project)})
     memory = load_memory(project)
     for cue in cues:
         memory.ensure(cue.speaker)
     narrator = SingleVoiceNarrator(lambda msg, _: report(msg, 0.02))
     warnings = []
-    assemble_narration(cues, duration, target, narrator, report, warnings, borrow_gaps=True)
+    assemble_narration(
+        cues,
+        duration,
+        target,
+        narrator,
+        lambda msg, f: report(msg, f * 0.9 if config.get("auto_export") else f),
+        warnings,
+        borrow_gaps=True,
+        cache_voice=True,
+    )
     save_voice_info(project.parent)
     write_quality_report(project.parent, cues, memory, warnings)
     publish({"event": "narration", "path": str(target)})
+    if config.get("auto_export"):
+        from .core.media import export_video
+
+        del narrator
+        gc.collect()
+        report("Tự động xuất phim có vietsub và thuyết minh…", 0.95)
+        export_video(
+            source,
+            project.parent / "vietsub.srt",
+            export_target,
+            target,
+            config.get("original_volume", 0.18),
+            config.get("burn", True),
+            cleanup=config.get("cleanup"),
+            video_bitrate_mbps=config.get("video_bitrate_mbps"),
+        )
+        publish({"event": "exported", "path": str(export_target)})
     report("Đã tạo xong thuyết minh.", 1)
 
 

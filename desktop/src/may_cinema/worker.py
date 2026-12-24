@@ -11,9 +11,15 @@ from .core.media import Cancelled, export_video
 from .core.voice import configure_voice_cache
 from .pipeline import dub_project, generate, retranslate_project
 
+event_log: Path | None = None
+
 
 def emit(data: dict) -> None:
-    print(json.dumps(data, ensure_ascii=True), flush=True)
+    line = json.dumps(data, ensure_ascii=True)
+    if event_log:
+        with event_log.open("a", encoding="utf-8") as file:
+            file.write(line + "\n")
+    print(line, flush=True)
 
 
 def report(message: str, fraction: float) -> None:
@@ -21,6 +27,8 @@ def report(message: str, fraction: float) -> None:
 
 
 def main() -> int:
+    global event_log
+    event_log = None
     configure_voice_cache()
     def cancel(*_):
         raise Cancelled()
@@ -28,6 +36,8 @@ def main() -> int:
     signal.signal(signal.SIGTERM, cancel)
     try:
         config = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        if config.get("event_log"):
+            event_log = Path(config["event_log"])
         action = config["action"]
         if action == "generate":
             generate(config, report, emit)

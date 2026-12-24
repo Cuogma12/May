@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from .engines import model_dir
 
 DEFAULT_VOICE = "Ngọc Huyền"
+
+
+def has_untranslated_cjk(text: str) -> bool:
+    return bool(re.search(r"[\u3400-\u9fff\uf900-\ufaff]", text))
 
 
 def configure_voice_cache() -> None:
@@ -29,18 +34,23 @@ class SingleVoiceNarrator:
         import numpy as np
         import soundfile as sf
 
-        samples = np.asarray(self.model.infer(text, voice=self.voice_name), dtype=np.float32)
-        if samples.ndim != 1 or not len(samples) or not np.isfinite(samples).all():
-            raise RuntimeError(f"Giọng {self.voice_name} trả về âm thanh không hợp lệ.")
-        if np.max(np.abs(samples)) < 1e-5:
-            raise RuntimeError(f"Giọng {self.voice_name} trả về đoạn im lặng.")
+        if has_untranslated_cjk(text):
+            raise ValueError("Câu còn chữ Trung chưa dịch; cần dịch sang tiếng Việt trước khi đọc.")
+        for attempt in range(3):
+            samples = np.asarray(self.model.infer(text, voice=self.voice_name), dtype=np.float32)
+            valid = samples.ndim == 1 and len(samples) and np.isfinite(samples).all()
+            if valid and np.max(np.abs(samples)) >= 1e-5:
+                break
+            if attempt == 2:
+                raise RuntimeError(f"Giọng {self.voice_name} trả về âm thanh không hợp lệ sau 3 lần thử.")
         rate = self.model.sample_rate
-        step = max(1, round(rate * .02))
-        energy = np.array([np.sqrt(np.mean(samples[i:i + step] ** 2))
-                           for i in range(0, len(samples), step)])
-        active = np.flatnonzero(energy > max(.002, float(energy.max()) * .06))
+        step = max(1, round(rate * 0.02))
+        energy = np.array(
+            [np.sqrt(np.mean(samples[i : i + step] ** 2)) for i in range(0, len(samples), step)]
+        )
+        active = np.flatnonzero(energy > max(0.002, float(energy.max()) * 0.06))
         if len(active):
-            begin = max(0, int(active[0]) * step - round(rate * .05))
-            end = min(len(samples), (int(active[-1]) + 1) * step + round(rate * .07))
+            begin = max(0, int(active[0]) * step - round(rate * 0.05))
+            end = min(len(samples), (int(active[-1]) + 1) * step + round(rate * 0.07))
             samples = samples[begin:end]
         sf.write(path, samples, rate, subtype="PCM_16")
