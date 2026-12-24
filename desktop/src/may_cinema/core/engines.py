@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -23,6 +24,12 @@ def data_dir() -> Path:
 
 def model_dir() -> Path:
     path = data_dir() / "models"
+    settings = data_dir() / "model-storage.json"
+    if settings.exists():
+        configured = Path(json.loads(settings.read_text(encoding="utf-8"))["root"])
+        if not configured.is_absolute():
+            raise ValueError("Thư mục model phải là đường dẫn tuyệt đối.")
+        path = configured
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -37,6 +44,11 @@ def download(url: str, target: Path, report: Report) -> None:
         request = urllib.request.Request(url, headers={"User-Agent": "MayCinema/0.1"})
         with urllib.request.urlopen(request, timeout=45) as response, partial.open("wb") as output:
             total = int(response.headers.get("Content-Length", 0))
+            if total and shutil.disk_usage(target.parent).free < total + 128 * 1024 * 1024:
+                raise RuntimeError(
+                    f"Không đủ chỗ tải model ({total / 1e9:.1f} GB) vào {target.parent}. "
+                    "Đổi thư mục cache trong model-storage.json rồi thử lại."
+                )
             received, previous = 0, -1
             while chunk := response.read(256 * 1024):
                 output.write(chunk)
@@ -133,7 +145,9 @@ def load_whisper(name: str, report: Report):
     if local is None or not all((local / part).is_file() for part in ("model.bin", "tokenizer.json")):
         report(f"Đang tải Whisper {name}. Tốc độ phụ thuộc kết nối mạng…", 0.05)
         local = Path(download_model(name, cache_dir=cache))
-    return WhisperModel(str(local), device="cpu", compute_type="int8", cpu_threads=2)
+    return WhisperModel(
+        str(local), device="cpu", compute_type="int8", cpu_threads=max(1, min(8, (os.cpu_count() or 2) // 2))
+    )
 
 
 def voice_model(report: Report) -> Path:

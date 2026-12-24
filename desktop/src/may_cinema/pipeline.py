@@ -11,9 +11,10 @@ from pathlib import Path
 
 from .core.characters import FilmMemory
 from .core.context import ContextTranslator, context_payload
-from .core.engines import LocalTranslator, Report, load_whisper
+from .core.engines import Report, load_whisper
 from .core.media import extract_audio, probe, run, tempo_filters
 from .core.subtitles import Cue, atomic_text, load_memory, load_project, save_project, srt_text, validate_cues
+from .core.translation import translation_issue
 from .core.voice import DEFAULT_VOICE, SingleVoiceNarrator, has_untranslated_cjk
 
 
@@ -97,19 +98,21 @@ def transcribe(
         extract_audio(source, audio)
         report(f"Nạp Whisper {model_name}. Lần đầu cần tải model, có thể mất vài phút…", 0.05)
         model = load_whisper(model_name, report)
-        native_vi = language == "vi"
+        detected_language = None if language == "auto" else language
         cues = []
         with tempfile.TemporaryDirectory(prefix="may-asr-", dir=workspace) as temp:
             for chunk, offset, first, last, duration in audio_chunks(audio, Path(temp) / "chunk.wav"):
-                segments, _ = model.transcribe(
+                segments, recognition = model.transcribe(
                     str(chunk),
-                    language=None if language == "auto" else language,
-                    task="transcribe" if native_vi else "translate",
+                    language=detected_language,
+                    task="transcribe",
                     vad_filter=True,
                     beam_size=3,
                     condition_on_previous_text=False,
                     word_timestamps=speakers,
                 )
+                if detected_language is None:
+                    detected_language = getattr(recognition, "language", None)
                 for segment in segments:
                     for part in sentence_parts(segment):
                         part_start, part_end, text = part
@@ -129,7 +132,18 @@ def transcribe(
         if not cues:
             raise ValueError("Không nhận được lời thoại. Kiểm tra audio hoặc chọn đúng ngôn ngữ nguồn.")
         # Persist the recognized text before loading a separate model to keep CPU/RAM usage low.
-        atomic_text(workspace / ("source.vi.srt" if native_vi else "source.en.srt"), srt_text(cues))
+        atomic_text(workspace / "source.original.srt", srt_text(cues))
+        atomic_text(
+            workspace / "recognition.json",
+            json.dumps(
+                {
+                    "language": detected_language or "auto",
+                    "task": "transcribe",
+                    "model": model_name,
+                    "translation_path": "original-to-vietnamese",
+                }
+            ),
+        )
         del model
         gc.collect()
         if speakers and memory is not None:
@@ -143,22 +157,6 @@ def transcribe(
                 for cue in cues:
                     cue.speaker, cue.confidence = "unknown", 0
                 memory.ensure("unknown")
-        if not native_vi:
-            report("Nạp model dịch Anh → Việt. Lần đầu cần tải model…", 0.54)
-            translator = LocalTranslator(lambda msg, _: report(msg, 0.54))
-            for i in range(0, len(cues), 8):
-                batch = cues[i : i + 8]
-                translated = translator.translate([cue.text for cue in batch])
-                for cue, text in zip(batch, translated, strict=True):
-                    if not text:
-                        raise RuntimeError("Model trả về bản dịch trống. Bạn có thể nhập SRT để tiếp tục.")
-                    cue.text = text
-                report(
-                    f"Dịch tiếng Việt: {min(i + 8, len(cues))} / {len(cues)} câu",
-                    0.55 + 0.15 * min(1, (i + 8) / len(cues)),
-                )
-            del translator
-            gc.collect()
         if memory is not None:
             for cue in cues:
                 memory.ensure(cue.speaker)
@@ -338,6 +336,10 @@ def generate(config: dict, report: Report, publish) -> None:
     if resume_project:
         if abs(resumed_duration - info["duration"]) > 1:
             raise ValueError("Thời lượng phim đã thay đổi; không thể tiếp tục checkpoint.")
+        for filename in ("recognition.json", "source.original.srt"):
+            original = resume_project.parent / filename
+            if original.exists():
+                shutil.copy2(original, workspace / filename)
         memory, cues = load_memory(resume_project), resumed_cues
         report(f"Tiếp tục từ câu {completed + 1} / {len(cues)}; giữ các câu đã dịch.", 0.73)
     else:
@@ -361,16 +363,32 @@ def generate(config: dict, report: Report, publish) -> None:
     )
     for cue in cues:
         cue.end = min(cue.end, info["duration"])
-    save_subtitles(workspace, source, info["duration"], cues, memory)
+    source_language = config["language"]
+    recognition_file = workspace / "recognition.json"
+    if recognition_file.exists():
+        source_language = json.loads(recognition_file.read_text(encoding="utf-8"))["language"]
+    save_project(workspace / "project.may.json", source, info["duration"], cues, memory)
     publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
-    if config.get("context", True) and config["language"] != "vi":
+    if source_language != "vi":
+        context_options = {} if config.get("context", True) else {"compact": True}
         if resume_project:
             refine_context(
-                cues, memory, workspace, source, info["duration"], report, warnings, start_index=completed
+                cues,
+                memory,
+                workspace,
+                source,
+                info["duration"],
+                report,
+                warnings,
+                start_index=completed,
+                **context_options,
             )
         else:
-            refine_context(cues, memory, workspace, source, info["duration"], report, warnings)
+            refine_context(
+                cues, memory, workspace, source, info["duration"], report, warnings, **context_options
+            )
         publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
+    save_subtitles(workspace, source, info["duration"], cues, memory)
     narration = None
     if config.get("narration", True):
         repair_narration_text(cues, memory, workspace, source, info["duration"], report)
@@ -429,16 +447,19 @@ def resume_position(project: Path, explicit: int | None = None) -> int:
     return explicit
 
 
-def refine_context(cues, memory, workspace, source, duration, report, warnings, *, start_index=0):
+def refine_context(
+    cues, memory, workspace, source, duration, report, warnings, *, start_index=0, compact=False
+):
     translator = None
 
     def checkpoint():
-        save_subtitles(workspace, source, duration, cues, memory)
+        save_project(workspace / "project.may.json", source, duration, cues, memory)
+        atomic_text(workspace / "translation-draft.srt", srt_text(cues))
         atomic_text(
             workspace / "context-progress.json",
             json.dumps(
                 {
-                    "completed": translator.completed_cues if translator else start_index,
+                    "completed": getattr(translator, "completed_cues", start_index),
                     "project_sha256": hashlib.sha256(
                         (workspace / "project.may.json").read_bytes()
                     ).hexdigest(),
@@ -448,24 +469,26 @@ def refine_context(cues, memory, workspace, source, duration, report, warnings, 
 
     try:
         checkpoint()
-        if start_index == len(cues):
-            return
-        report("Nạp AI nhớ ngữ cảnh. Lần đầu cần tải model khoảng 1.3 GB…", 0.72)
-        translator = ContextTranslator(lambda msg, _: report(msg, 0.72))
-        translator.translate(
-            cues,
-            memory,
-            lambda msg, f: report(msg, 0.73 + 0.16 * f),
-            checkpoint,
-            warnings,
-            start_index=start_index,
-        )
-    except Exception as error:
-        warnings.append(f"AI ngữ cảnh chưa hoàn thành; giữ bản dịch nhanh cho các câu còn lại: {error}")
+        if start_index < len(cues):
+            report("Dịch trực tiếp thoại gốc → tiếng Việt theo ngữ cảnh…", 0.52)
+            translator = ContextTranslator(lambda msg, _: report(msg, 0.52))
+            translator.translate(
+                cues,
+                memory,
+                lambda msg, f: report(msg, 0.53 + 0.36 * f),
+                checkpoint,
+                warnings,
+                start_index=start_index,
+                **({"compact": True} if compact else {}),
+            )
     finally:
         if translator:
             translator.close()
         gc.collect()
+    for index, cue in enumerate(cues):
+        problem = translation_issue(cue.text, cue.source, memory.glossary)
+        if problem:
+            raise ValueError(f"Câu {index + 1}: {problem} Chưa xuất bản dịch hoặc tạo giọng.")
     save_subtitles(workspace, source, duration, cues, memory)
 
 
@@ -530,6 +553,10 @@ def dub_project(config: dict, report: Report, publish) -> None:
     memory = load_memory(project)
     for cue in cues:
         memory.ensure(cue.speaker)
+    for index, cue in enumerate(cues):
+        problem = translation_issue(cue.text, cue.source, memory.glossary)
+        if problem:
+            raise ValueError(f"Câu {index + 1}: {problem} Cần dịch lại từ thoại gốc trước khi tạo giọng.")
     narrator = SingleVoiceNarrator(lambda msg, _: report(msg, 0.02))
     warnings = []
     assemble_narration(

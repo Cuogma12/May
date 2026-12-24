@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from may_cinema import pipeline
 from may_cinema.core.subtitles import Cue, load_memory
 
@@ -40,7 +42,10 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
     monkeypatch.setattr("may_cinema.core.media.export_video", export)
     pipeline.generate(
         {
-            "source": str(source), "output": str(tmp_path / "out"), "model": "base", "language": "en",
+            "source": str(source),
+            "output": str(tmp_path / "out"),
+            "model": "base",
+            "language": "en",
             "cleanup": {"subtitle_band": {"height": 22, "bottom": 0}},
             "video_bitrate_mbps": 4,
         },
@@ -52,7 +57,10 @@ def test_default_job_automatically_refines_dubs_exports_and_reports(tmp_path, mo
     assert (workspace / "phim-vietsub.mp4").exists()
     assert json.loads((workspace / "quality-report.json").read_text())["cue_count"] == 2
     assert any(e["event"] == "quality" for e in events)
-    assert json.loads((workspace / "narration-settings.json").read_text(encoding="utf-8"))["voice"] == "Ngọc Huyền"
+    assert (
+        json.loads((workspace / "narration-settings.json").read_text(encoding="utf-8"))["voice"]
+        == "Ngọc Huyền"
+    )
 
 
 def test_voice_load_failure_keeps_subtitles_and_never_exports_another_voice(tmp_path, monkeypatch):
@@ -69,9 +77,17 @@ def test_voice_load_failure_keeps_subtitles_and_never_exports_another_voice(tmp_
     import pytest
 
     with pytest.raises(RuntimeError, match="Ngọc Huyền"):
-        pipeline.generate({"source": str(source), "output": str(tmp_path / "out"),
-                           "model": "base", "language": "vi", "context": False},
-                          lambda *_: None, events.append)
+        pipeline.generate(
+            {
+                "source": str(source),
+                "output": str(tmp_path / "out"),
+                "model": "base",
+                "language": "vi",
+                "context": False,
+            },
+            lambda *_: None,
+            events.append,
+        )
     project = Path(next(e["project"] for e in events if e["event"] == "subtitles"))
     assert project.is_file() and (project.parent / "vietsub.srt").is_file()
     assert not any(e["event"] in {"narration", "exported"} for e in events)
@@ -93,7 +109,7 @@ def test_dub_existing_project_uses_same_single_voice(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "narration-settings.json").read_text(encoding="utf-8"))["mode"] == "single"
 
 
-def test_context_load_failure_keeps_subtitles_and_saves_reason(tmp_path, monkeypatch):
+def test_context_load_failure_keeps_draft_and_stops_before_publishing_translation(tmp_path, monkeypatch):
     memory = pipeline.FilmMemory()
     cues = [Cue(0, 1, "Bản dịch dự phòng", "Source")]
 
@@ -102,10 +118,12 @@ def test_context_load_failure_keeps_subtitles_and_saves_reason(tmp_path, monkeyp
 
     monkeypatch.setattr(pipeline, "ContextTranslator", fail)
     warnings = []
-    pipeline.refine_context(cues, memory, tmp_path, tmp_path / "film.mp4", 2, lambda *_: None, warnings)
+    with pytest.raises(RuntimeError, match="fixture unavailable"):
+        pipeline.refine_context(cues, memory, tmp_path, tmp_path / "film.mp4", 2, lambda *_: None, warnings)
     assert cues[0].text == "Bản dịch dự phòng"
-    assert "fixture unavailable" in warnings[0]
-    assert (tmp_path / "vietsub.srt").exists()
+    assert (tmp_path / "translation-draft.srt").exists()
+    assert not (tmp_path / "vietsub.srt").exists()
+    assert pipeline.resume_position(tmp_path / "project.may.json") == 0
     assert load_memory(tmp_path / "project.may.json").to_dict() == memory.to_dict()
 
 

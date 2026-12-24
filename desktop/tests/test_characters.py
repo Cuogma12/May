@@ -126,7 +126,7 @@ def test_bad_ai_results_are_rejected_without_changing_timing(value):
         validate_response(value, [0])
 
 
-def test_context_retry_falls_back_to_valid_fast_translation_and_continues():
+def test_context_failure_never_marks_untranslated_dialogue_complete():
     translator = object.__new__(ContextTranslator)
     calls = []
 
@@ -139,13 +139,14 @@ def test_context_retry_falls_back_to_valid_fast_translation_and_continues():
     translator.batch = batch
     cues = [Cue(i, i + 1, "Bản dự phòng", "Source") for i in range(5)]
     warnings, checkpoints = [], []
-    translator.translate(
-        cues, FilmMemory(), lambda *_: None, lambda: checkpoints.append(True), warnings, batch_size=4
-    )
-    assert calls == [[0, 1, 2, 3], [0, 1, 2, 3], [4]]
-    assert cues[0].text == "Bản dự phòng" and cues[4].text == "Bản theo ngữ cảnh"
+    with pytest.raises(ValueError, match="checkpoint"):
+        translator.translate(
+            cues, FilmMemory(), lambda *_: None, lambda: checkpoints.append(True), warnings, batch_size=4
+        )
+    assert calls == [[0, 1, 2, 3], [0, 1, 2, 3]]
+    assert cues[0].text == "Bản dự phòng" and cues[4].text == "Bản dự phòng"
     assert cues[4].emotion == "neutral" and cues[4].start == 4
-    assert len(warnings) == 1 and checkpoints == [True, True]
+    assert translator.completed_cues == 0 and not checkpoints
 
 
 def test_sentence_splitting_uses_word_timestamps_not_proportional_guessing():

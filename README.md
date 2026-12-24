@@ -78,10 +78,10 @@ Dải chữ được blur hoặc che đen theo lựa chọn; chữ Việt đư�
 ## Những gì đã làm
 
 - Giao diện desktop tiếng Việt, theme tối và tím lavender; trình xem phim, tua và phụ đề theo thời gian.
-- Whisper nhận/biên dịch lời thoại trên CPU; model Tiny/Base/Small.
-- Dịch Anh → Việt bằng model Argos/OPUS-MT chạy CTranslate2 int8.
+- Whisper nhận thoại **nguyên ngữ**, mặc định Small trên CPU int8; có thể chọn Base/Tiny để thử nhanh.
+- HY-MT1.5-7B Q4_K_M dịch thẳng từ thoại gốc sang Việt, không qua bản tiếng Anh trung gian.
 - Nhận người nói bằng CAM++/ONNX, lưu nhãn nhân vật xuyên phim; dùng câu dài làm mốc trước khi gán câu ngắn.
-- Qwen3 1.7B chạy local: đọc các câu trước/sau, hồ sơ và tóm tắt ngữ cảnh để dịch. Tự thử lại khi đầu ra sai, dùng bản dịch nhanh dự phòng khi cần.
+- Dịch theo nhóm hội thoại gần nhau, có câu trước/sau và bảng thuật ngữ xuyên nhóm. Kiểm tra câu còn chữ nguồn hoặc có dấu hiệu sót tiếng Anh; nếu thử lại vẫn lỗi thì giữ checkpoint và dừng trước khi tạo giọng.
 - Giọng Ngọc Huyền của VieNeu-TTS v3 Turbo chạy ONNX/CPU, không cần CUDA; căn timeline và tận dụng tối đa 0.8 giây khoảng lặng sau câu.
 - Xuất `vietsub.srt`, `narration.wav`, dự án `project.may.json`; mở lại và sửa tiếp.
 - Xuất MP4 H.264/AAC: gắn chữ vào hình hoặc thêm track phụ đề tiếng Việt, trộn thuyết minh với âm thanh gốc.
@@ -93,7 +93,7 @@ Model cần Internet ở lần tải đầu. Sau khi đã tải model tương �
 
 - Nhãn người nói là dự đoán, chưa nhận danh tính từ khuôn mặt. Thuyết minh dùng một preset Ngọc Huyền, không clone diễn viên và không có lip sync.
 - Tốc độ/âm lượng có điều chỉnh theo gợi ý sắc thái từ chữ; chưa tái tạo cảm xúc giọng gốc. Mặc định giữ trung tính nếu không có dấu hiệu rõ.
-- Whisper chuyển phim ngôn ngữ khác sang tiếng Anh trước khi dịch sang Việt; có thể mất sắc thái. Chọn **Tiếng Việt (giữ lời thoại)** nếu phim đã nói tiếng Việt.
+- Bản dự án cũ có `source.en.srt` không chứa thoại Trung nguyên gốc; muốn dùng luồng mới cần nhận thoại lại từ phim. Bản mới lưu `source.original.srt`, `recognition.json`, và nháp chưa hoàn tất trong `translation-draft.srt`.
 - Model dịch nhỏ ưu tiên chạy trên máy; tên riêng, xưng hô và thoại phức tạp có thể sai. Chạy hoàn toàn tự động không đồng nghĩa bảo đảm đúng nội dung 100%.
 - Câu dài hơn khoảng thoại sẽ bị tăng tốc để giữ timeline. Thuyết minh vẫn trộn cùng toàn bộ tiếng phim gốc, chưa tách nhạc nền khỏi thoại gốc.
 - Đã kiểm tra với clip tổng hợp ngắn; chưa benchmark phim dài hoặc chất lượng bản dịch trên phim thực tế. Chưa đóng gói bộ cài `.exe` độc lập.
@@ -117,4 +117,9 @@ Chạy tự động không cần mở UI:
 uv run --project desktop may-cinema "D:\Phim\movie.mp4" --output "D:\PhimDaDich"
 ```
 
-Thêm `--fast` để bỏ bước AI ngữ cảnh, dùng dịch nhanh; vẫn tự nhận người nói, tạo giọng và xuất phim.
+Thêm `--fast` để giảm lượng ngữ cảnh, vẫn dịch trực tiếp và giữ kiểm tra trước khi tạo giọng.
+
+HY-MT 7B cần tải khoảng 4,6 GB lần đầu và chạy chậm hơn model nhỏ. Model được ghim revision và kiểm SHA-256.
+Cache mặc định ở `%LOCALAPPDATA%\MayCinema\models`; có thể đổi bằng
+`%LOCALAPPDATA%\MayCinema\model-storage.json`, dạng `{"root":"F:/DOCUMENT/MayCinema-models"}`.
+Thư mục mới cần có các model đã chuyển sang nếu muốn dùng lại cache; app không tự xóa model cũ.

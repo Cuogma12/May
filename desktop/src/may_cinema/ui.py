@@ -241,9 +241,9 @@ class MainWindow(QMainWindow):
         self.model = QComboBox()
         self.model.setMinimumHeight(36)
         for title, value in [
+            ("Small · nhận thoại kỹ hơn", "small"),
             ("Base · cân bằng", "base"),
             ("Tiny · thử nhanh", "tiny"),
-            ("Small · kỹ hơn, chậm hơn", "small"),
         ]:
             self.model.addItem(title, value)
         settings.addLayout(form)
@@ -254,7 +254,7 @@ class MainWindow(QMainWindow):
         self.detect_speakers = QCheckBox("Tự phân biệt người nói")
         self.detect_speakers.setChecked(False)
         self.detect_speakers.setToolTip("Nhận người nói để hỗ trợ dịch; giọng thuyết minh vẫn là Ngọc Huyền.")
-        self.context_mode = QCheckBox("AI nhớ ngữ cảnh, xưng hô")
+        self.context_mode = QCheckBox("Giữ thêm ngữ cảnh câu trước/sau")
         self.context_mode.setChecked(True)
         self.auto_export = QCheckBox("Tự xuất MP4 khi hoàn tất")
         self.auto_export.setChecked(True)
