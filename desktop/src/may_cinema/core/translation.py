@@ -7,6 +7,8 @@ import unicodedata
 
 from .subtitles import Cue
 
+FAILED_TRANSLATION = "[Chưa dịch được câu này]"
+
 ENGLISH_WORDS = set(
     "i you he she it we they my your his her our their the a an is are am was were "
     "be been being do does did have has had will would can could should must "
@@ -27,6 +29,10 @@ def translation_issue(text: str, source: str = "", glossary: dict | None = None)
         return "Bản dịch còn mã tên nhân vật chưa khôi phục."
     if re.search(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", text):
         return "Bản dịch còn chữ nguồn Trung/Nhật/Hàn."
+    if re.search(r"(?:\b(?:np|plt)\.|import\s+\w+|\[:,|\bx\s*=\s*\d)", text) and not re.search(
+        r"(?:\b(?:np|plt)\.|import\s+\w+|\[:,|\bx\s*=\s*\d)", source
+    ):
+        return "Bản dịch có dấu hiệu sinh mã/ký tự nhiễu."
     checked = text
     for value in (glossary or {}).values():
         checked = checked.replace(value, " ")
@@ -36,7 +42,8 @@ def translation_issue(text: str, source: str = "", glossary: dict | None = None)
     plain = " ".join(words)
     if plain in ENGLISH_REPLIES:
         return "Bản dịch còn lời thoại tiếng Anh."
-    accents = any(unicodedata.combining(c) for c in unicodedata.normalize("NFD", checked))
+    accents = any(unicodedata.combining(c)
+                  for c in unicodedata.normalize("NFD", checked))
     hits = sum(word in ENGLISH_WORDS for word in words)
     if not accents and len(words) >= 3 and hits >= 2 and hits / len(words) >= 0.3:
         return "Bản dịch có dấu hiệu còn nguyên câu tiếng Anh."

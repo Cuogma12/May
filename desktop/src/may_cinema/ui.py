@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from .core.characters import EMOTIONS, FilmMemory
-from .core.engines import data_dir
+from .core.engines import data_dir, model_dir
 from .core.media import default_cleanup
 from .core.subtitles import (
     Cue,
@@ -137,7 +137,7 @@ class MainWindow(QMainWindow):
         self.saw_done = False
         self.cancelled = False
         self.close_after_job = False
-        self.output_root = Path.home() / "Videos" / "MayCinema"
+        self.output_root = data_dir() / "outputs"
         self.cleanup = default_cleanup()
         self.series_root: Path | None = None
         self.douyin_scan = None
@@ -246,7 +246,26 @@ class MainWindow(QMainWindow):
             ("Tiny · thử nhanh", "tiny"),
         ]:
             self.model.addItem(title, value)
+        self.translation_model = QComboBox()
+        self.translation_model.setMinimumHeight(36)
+        for title, value in [
+            ("HY-MT1.5 1.8B · nhanh, sát nghĩa", "hy-mt-1.8b"),
+            ("HY-MT1.5 7B · rất kỹ, nặng máy", "hy-mt-7b"),
+            ("API Online · cực nhanh (cần key)", "api"),
+        ]:
+            self.translation_model.addItem(title, value)
+        form.addRow("Model dịch", self.translation_model)
+        self.translation_device = QComboBox()
+        self.translation_device.setMinimumHeight(34)
+        for title, value in [
+            ("Tự động (ưu tiên GPU)", "auto"),
+            ("GPU (CUDA / Vulkan)", "gpu"),
+            ("CPU", "cpu"),
+        ]:
+            self.translation_device.addItem(title, value)
+        self.api_config_button = button("Cấu hình API dịch…", self.edit_translation_api)
         settings.addLayout(form)
+        settings.addWidget(self.api_config_button)
         self.make_voice = QCheckBox("Kèm thuyết minh")
         self.make_voice.setChecked(True)
         settings.addWidget(self.make_voice)
@@ -282,8 +301,13 @@ class MainWindow(QMainWindow):
         self.advanced = QWidget()
         advanced_layout = QVBoxLayout(self.advanced)
         advanced_layout.setContentsMargins(0, 4, 0, 4)
+        advanced_layout.addWidget(label("Thiết bị model dịch", "muted"))
+        advanced_layout.addWidget(self.translation_device)
         advanced_layout.addWidget(label("Model nhận thoại", "muted"))
         advanced_layout.addWidget(self.model)
+        self.model_storage = button("Chuyển thư mục model…", self.choose_model_storage)
+        self.model_storage.setToolTip(str(model_dir()))
+        advanced_layout.addWidget(self.model_storage)
         for widget in (
             self.detect_speakers,
             self.context_mode,
@@ -296,17 +320,20 @@ class MainWindow(QMainWindow):
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
         settings.addWidget(self.advanced)
         settings.addStretch()
-        self.start_button = button("Dịch & xuất phim tự động", self.start_generation, True)
+        self.start_button = button("Dịch && xuất phim tự động", self.start_generation, True)
+        self.resume_button = button("Tiếp tục dịch đang dở", self.start_resume)
+        self.resume_button.setVisible(False)
         settings_scroll = QScrollArea()
         settings_scroll.setWidgetResizable(True)
         settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
         settings_scroll.setWidget(panel)
         settings_container = QWidget()
-        settings_container.setFixedWidth(285)
+        settings_container.setFixedWidth(305)
         settings_outer = QVBoxLayout(settings_container)
         settings_outer.setContentsMargins(0, 0, 0, 0)
         settings_outer.addWidget(settings_scroll, 1)
+        settings_outer.addWidget(self.resume_button)
         settings_outer.addWidget(self.start_button)
         top_layout.addWidget(settings_container)
         splitter.addWidget(top)
@@ -400,6 +427,9 @@ class MainWindow(QMainWindow):
             self.destination,
             self.language,
             self.model,
+            self.translation_model,
+            self.translation_device,
+            self.api_config_button,
             self.make_voice,
             self.character_button,
             self.detect_speakers,
@@ -407,10 +437,17 @@ class MainWindow(QMainWindow):
             self.auto_export,
             self.douyin_button,
             self.bitrate,
+            self.model_storage,
         ):
             widget.setEnabled(not busy)
         self.cleanup_button.setEnabled(not busy)
         self.start_button.setEnabled(self.source is not None and not busy)
+        resume_info = self._available_resume_checkpoint() if not busy else None
+        self.resume_button.setVisible(resume_info is not None)
+        self.resume_button.setEnabled(resume_info is not None and not busy and not self.dirty)
+        if resume_info is not None:
+            done, total = resume_info
+            self.resume_button.setText(f"Tiếp tục dịch (từ câu {done + 1}/{total})")
         self.import_button.setEnabled(self.source is not None and not busy)
         self.table.setEnabled(not busy)
         self.save_button.setEnabled(has_cues and not busy)
@@ -470,6 +507,12 @@ class MainWindow(QMainWindow):
             self.output_root = Path(path)
             self.output_label.setText(path)
             self.output_label.setToolTip(path)
+
+    def choose_model_storage(self):
+        path = QFileDialog.getExistingDirectory(self, "Chọn nơi lưu model (app tạo thư mục models)",
+                                                str(model_dir().parent))
+        if path:
+            self._start_job({"action": "move_models", "folder": path})
 
     def open_project(self):
         path, _ = QFileDialog.getOpenFileName(self, "Mở dự án Mây", str(self.output_root), "Mây (*.may.json)")
@@ -638,8 +681,66 @@ class MainWindow(QMainWindow):
         if self.preview_voice.isChecked() and abs(self.voice_player.position() - milliseconds) > 250:
             self.voice_player.setPosition(milliseconds)
 
+    def _ensure_translation_ready(self) -> bool:
+        if self.translation_model.currentData() != "api":
+            return True
+        from .core.api_translator import api_is_configured
+
+        if api_is_configured():
+            return True
+        self.edit_translation_api()
+        return api_is_configured()
+
+    def _available_resume_checkpoint(self) -> tuple[int, int] | None:
+        if not self.project or not self.source or not self.cues:
+            return None
+        progress = self.project.parent / "context-progress.json"
+        if not progress.is_file() or not self.project.is_file():
+            return None
+        try:
+            import hashlib
+
+            state = json.loads(progress.read_text(encoding="utf-8"))
+            completed = state.get("completed")
+            expected = state.get("project_sha256")
+            if type(completed) is not int or not 0 <= completed < len(self.cues):
+                return None
+            actual = hashlib.sha256(self.project.read_bytes()).hexdigest()
+            if expected != actual:
+                return None
+            return completed, len(self.cues)
+        except Exception:
+            return None
+
+    def start_resume(self):
+        info = self._available_resume_checkpoint()
+        if not info or not self.source or not self.project or not self._ensure_translation_ready():
+            return
+        completed, _ = info
+        self._start_job(
+            {
+                "action": "generate",
+                "source": str(self.source),
+                "output": str(self.output_root),
+                "resume_project": str(self.project),
+                "completed": completed,
+                "model": self.model.currentData(),
+                "translation_model": self.translation_model.currentData(),
+                "translation_device": self.translation_device.currentData(),
+                "language": self.language.currentData(),
+                "narration": self.make_voice.isChecked(),
+                "speakers": self.detect_speakers.isChecked(),
+                "context": self.context_mode.isChecked(),
+                "auto_export": self.auto_export.isChecked(),
+                "burn": self.burn.isChecked(),
+                "cleanup": self.cleanup,
+                "original_volume": self.background_volume.value() / 100,
+                "video_bitrate_mbps": self.bitrate.currentData(),
+            }
+        )
+
     def start_generation(self):
-        if not self.source or not self._discard_edits():
+        if not self.source or not self._discard_edits() or not self._ensure_translation_ready():
             return
         self._start_job(
             {
@@ -647,6 +748,8 @@ class MainWindow(QMainWindow):
                 "source": str(self.source),
                 "output": str(self.output_root),
                 "model": self.model.currentData(),
+                "translation_model": self.translation_model.currentData(),
+                "translation_device": self.translation_device.currentData(),
                 "language": self.language.currentData(),
                 "narration": self.make_voice.isChecked(),
                 "speakers": self.detect_speakers.isChecked(),
@@ -693,6 +796,8 @@ class MainWindow(QMainWindow):
                 "action": "douyin_series", "episodes": dialog.selected(),
                 "output": str(self.output_root), "cookiefile": self.douyin_cookies,
                 "settings": {"model": self.model.currentData(), "language": self.language.currentData(),
+                             "translation_model": self.translation_model.currentData(),
+                             "translation_device": self.translation_device.currentData(),
                              "narration": self.make_voice.isChecked(),
                              "speakers": self.detect_speakers.isChecked(), "context": self.context_mode.isChecked(),
                              "burn": self.burn.isChecked(), "cleanup": self.cleanup,
@@ -702,7 +807,17 @@ class MainWindow(QMainWindow):
 
     def start_dub(self):
         if self.save_edits():
-            self._start_job({"action": "dub", "project": str(self.project)})
+            self._start_job({
+                "action": "dub",
+                "project": str(self.project),
+                "translation_model": self.translation_model.currentData(),
+                "translation_device": self.translation_device.currentData(),
+            })
+
+    def edit_translation_api(self):
+        from .api_dialog import TranslationApiDialog
+
+        TranslationApiDialog(self).exec()
 
     def edit_cleanup(self):
         from PySide6.QtWidgets import QDialog
@@ -727,9 +842,15 @@ class MainWindow(QMainWindow):
                                          + "\nGiữ độ phân giải gốc · Chất lượng cao")
 
     def start_retranslate(self):
-        if self.save_edits():
+        if self.save_edits() and self._ensure_translation_ready():
             self._start_job(
-                {"action": "retranslate", "project": str(self.project), "output": str(self.output_root)}
+                {
+                    "action": "retranslate",
+                    "project": str(self.project),
+                    "output": str(self.output_root),
+                    "translation_model": self.translation_model.currentData(),
+                    "translation_device": self.translation_device.currentData(),
+                }
             )
 
     def edit_characters(self):
@@ -827,6 +948,9 @@ class MainWindow(QMainWindow):
             self._set_narration(Path(event["path"]))
         elif kind == "exported":
             self._status(f"Đã xuất video: {event['path']}")
+        elif kind == "models_moved":
+            self.model_storage.setToolTip(event["path"])
+            self._status(f"Đã chuyển model sang: {event['path']}. Tác vụ sau dùng thư mục mới.")
         elif kind == "douyin_list":
             self.douyin_scan = event["episodes"]
             self._status(f"Đọc được {len(self.douyin_scan)} video; đang chuẩn bị danh sách…")

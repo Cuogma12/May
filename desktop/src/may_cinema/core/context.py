@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import re
 
+from .api_translator import DEFAULT_API_BATCH, ApiTranslationModel
 from .characters import EMOTIONS, FilmMemory
 from .engines import Report
-from .mt import HunyuanTranslationModel
+from .mt import DEFAULT_DEVICE, DEFAULT_MODEL, HunyuanTranslationModel
 from .names import seed_names
 from .subtitles import Cue
-from .translation import dialogue_batches
+from .translation import FAILED_TRANSLATION, dialogue_batches
 
 
 def apply_glossary(text: str, glossary: dict[str, str]) -> str:
@@ -77,6 +78,22 @@ def grounded_emotion(source: str, suggested: str) -> str:
     return suggested if pattern and re.search(pattern, source, re.I) else "neutral"
 
 
+def create_translator(
+    report: Report,
+    *,
+    model: str = DEFAULT_MODEL,
+    device: str = DEFAULT_DEVICE,
+    api_config: dict | None = None,
+):
+    if model == "api":
+        return ApiTranslationModel(report, api_config)
+    return ContextTranslator(report, model_key=model, device=device)
+
+
+def default_batch_size(model: str) -> int:
+    return DEFAULT_API_BATCH if model == "api" else 8
+
+
 class ContextTranslator(HunyuanTranslationModel):
     def translate(
         self,
@@ -93,7 +110,7 @@ class ContextTranslator(HunyuanTranslationModel):
         memory.validate()
         if type(start_index) is not int or not 0 <= start_index <= len(cues):
             raise ValueError("Mốc tiếp tục không hợp lệ.")
-        if not 1 <= batch_size <= 8:
+        if not 1 <= batch_size <= 40:
             raise ValueError("Kích thước nhóm câu không hợp lệ.")
         self.completed_cues = start_index
         if any(not c.source.strip() for c in cues):
@@ -126,10 +143,25 @@ class ContextTranslator(HunyuanTranslationModel):
                 except (ValueError, RuntimeError) as problem:
                     error = problem
             if result is None:
-                raise ValueError(
-                    f"Chưa dịch đạt yêu cầu ở câu {start + 1}–{end}: {error}. "
-                    "Đã giữ checkpoint; chưa tạo thuyết minh cho bản dịch lỗi."
-                )
+                result = {}
+                for index in range(start, end):
+                    single = context_payload(cues, index, index + 1, memory)
+                    single["previous_dialogue"] = single["previous_dialogue"][-2:]
+                    single["next_dialogue"] = single["next_dialogue"][:1]
+                    entry = None
+                    for _ in range(2):
+                        try:
+                            entry = self.batch(single, [index])[index]
+                            break
+                        except ValueError as problem:
+                            error = problem
+                    if entry is None:
+                        entry = {"text": FAILED_TRANSLATION, "emotion": "neutral"}
+                        message = f"Câu {index + 1}: chưa dịch được sau khi thử riêng; bỏ đọc câu này. {error}"
+                        if warnings is not None:
+                            warnings.append(message)
+                        report(message, index / len(cues))
+                    result[index] = entry
             for index, value in result.items():
                 cues[index].text = apply_glossary(value["text"], memory.glossary)
                 cues[index].emotion = grounded_emotion(cues[index].source, value["emotion"])
@@ -141,6 +173,3 @@ class ContextTranslator(HunyuanTranslationModel):
             self.completed_cues = end
             checkpoint()
             report(f"Dịch theo hồ sơ nhân vật: {end} / {len(cues)} câu", end / len(cues))
-
-    def close(self):
-        self.model.close()

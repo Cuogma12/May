@@ -2,9 +2,13 @@ def main() -> int:
     import argparse
     from pathlib import Path
 
+    from .core.engines import configure_storage, data_dir
+
+    configure_storage()
+
     parser = argparse.ArgumentParser(description="Mây Cinema · dịch, thuyết minh và xuất phim tự động")
     parser.add_argument("video", nargs="?", help="File phim; bỏ trống để mở giao diện desktop")
-    parser.add_argument("--output", type=Path, default=Path.home() / "Videos" / "MayCinema")
+    parser.add_argument("--output", type=Path, default=data_dir() / "outputs")
     parser.add_argument("--model", choices=["tiny", "base", "small"], default="small")
     parser.add_argument("--language", default="auto")
     parser.add_argument("--fast", action="store_true", help="Dịch trực tiếp với ít ngữ cảnh hơn")

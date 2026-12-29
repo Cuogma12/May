@@ -10,11 +10,12 @@ import wave
 from pathlib import Path
 
 from .core.characters import FilmMemory
-from .core.context import ContextTranslator, context_payload
+from .core.context import ContextTranslator, context_payload, create_translator, default_batch_size
 from .core.engines import Report, load_whisper
 from .core.media import extract_audio, probe, run, tempo_filters
+from .core.mt import DEFAULT_DEVICE, DEFAULT_MODEL
 from .core.subtitles import Cue, atomic_text, load_memory, load_project, save_project, srt_text, validate_cues
-from .core.translation import translation_issue
+from .core.translation import FAILED_TRANSLATION, translation_issue
 from .core.voice import DEFAULT_VOICE, SingleVoiceNarrator, has_untranslated_cjk
 
 
@@ -39,12 +40,26 @@ def save_subtitles(
     save_project(workspace / "project.may.json", source, duration, cues, memory)
 
 
-def repair_narration_text(cues, memory, workspace, source, duration, report):
+def repair_narration_text(
+    cues,
+    memory,
+    workspace,
+    source,
+    duration,
+    report,
+    *,
+    translation_model: str = DEFAULT_MODEL,
+    translation_device: str = DEFAULT_DEVICE,
+):
     indices = [i for i, cue in enumerate(cues) if has_untranslated_cjk(cue.text)]
     if not indices:
         return
     report(f"Dịch nốt {len(indices)} câu còn chữ Trung trước khi tạo thuyết minh…", 0)
-    translator = ContextTranslator(lambda message, _: report(message, 0))
+    translator = _build_translator(
+        lambda message, _: report(message, 0),
+        translation_model=translation_model,
+        translation_device=translation_device,
+    )
     try:
         for n, index in enumerate(indices):
             payload = context_payload(cues, index, index + 1, memory)
@@ -318,6 +333,19 @@ def assemble_narration(
         partial.unlink(missing_ok=True)
 
 
+def _build_translator(
+    report: Report,
+    *,
+    translation_model: str = DEFAULT_MODEL,
+    translation_device: str = DEFAULT_DEVICE,
+):
+    if translation_model == "api":
+        return create_translator(report, model="api", device=translation_device)
+    if translation_model == DEFAULT_MODEL and translation_device == DEFAULT_DEVICE:
+        return ContextTranslator(report)
+    return ContextTranslator(report, model_key=translation_model, device=translation_device)
+
+
 def generate(config: dict, report: Report, publish) -> None:
     resume_project = Path(config["resume_project"]) if config.get("resume_project") else None
     completed = 0
@@ -369,8 +397,14 @@ def generate(config: dict, report: Report, publish) -> None:
         source_language = json.loads(recognition_file.read_text(encoding="utf-8"))["language"]
     save_project(workspace / "project.may.json", source, info["duration"], cues, memory)
     publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
+    translation_model = str(config.get("translation_model") or DEFAULT_MODEL)
+    translation_device = str(config.get("translation_device") or DEFAULT_DEVICE)
     if source_language != "vi":
         context_options = {} if config.get("context", True) else {"compact": True}
+        if translation_model != DEFAULT_MODEL:
+            context_options["translation_model"] = translation_model
+        if translation_device != DEFAULT_DEVICE:
+            context_options["translation_device"] = translation_device
         if resume_project:
             refine_context(
                 cues,
@@ -391,7 +425,16 @@ def generate(config: dict, report: Report, publish) -> None:
     save_subtitles(workspace, source, info["duration"], cues, memory)
     narration = None
     if config.get("narration", True):
-        repair_narration_text(cues, memory, workspace, source, info["duration"], report)
+        repair_narration_text(
+            cues,
+            memory,
+            workspace,
+            source,
+            info["duration"],
+            report,
+            translation_model=translation_model,
+            translation_device=translation_device,
+        )
         publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
         report(f"Chuẩn bị một giọng {DEFAULT_VOICE} cho toàn bộ phim…", 0.91)
         narrator = SingleVoiceNarrator(lambda msg, _: report(msg, 0.91))
@@ -448,12 +491,27 @@ def resume_position(project: Path, explicit: int | None = None) -> int:
 
 
 def refine_context(
-    cues, memory, workspace, source, duration, report, warnings, *, start_index=0, compact=False
+    cues,
+    memory,
+    workspace,
+    source,
+    duration,
+    report,
+    warnings,
+    *,
+    start_index=0,
+    compact=False,
+    translation_model: str = DEFAULT_MODEL,
+    translation_device: str = DEFAULT_DEVICE,
 ):
     translator = None
 
     def checkpoint():
         save_project(workspace / "project.may.json", source, duration, cues, memory)
+        atomic_text(workspace / "translation-review.json", json.dumps([
+            {"cue": i + 1, "start": cue.start, "end": cue.end, "source": cue.source}
+            for i, cue in enumerate(cues) if cue.text == FAILED_TRANSLATION
+        ], ensure_ascii=False, indent=2))
         atomic_text(workspace / "translation-draft.srt", srt_text(cues))
         atomic_text(
             workspace / "context-progress.json",
@@ -471,15 +529,29 @@ def refine_context(
         checkpoint()
         if start_index < len(cues):
             report("Dịch trực tiếp thoại gốc → tiếng Việt theo ngữ cảnh…", 0.52)
-            translator = ContextTranslator(lambda msg, _: report(msg, 0.52))
-            translator.translate(
+            translator = _build_translator(
+                lambda msg, _: report(msg, 0.52),
+                translation_model=translation_model,
+                translation_device=translation_device,
+            )
+            translate_fn = (
+                translator.translate
+                if hasattr(translator, "translate")
+                else lambda *args, **kwargs: ContextTranslator.translate(translator, *args, **kwargs)
+            )
+            extra_kwargs = {}
+            if compact:
+                extra_kwargs["compact"] = True
+            if translation_model == "api":
+                extra_kwargs["batch_size"] = default_batch_size(translation_model)
+            translate_fn(
                 cues,
                 memory,
                 lambda msg, f: report(msg, 0.53 + 0.36 * f),
                 checkpoint,
                 warnings,
                 start_index=start_index,
-                **({"compact": True} if compact else {}),
+                **extra_kwargs,
             )
     finally:
         if translator:
@@ -493,6 +565,10 @@ def refine_context(
 
 
 def write_quality_report(workspace, cues, memory, warnings):
+    for index, cue in enumerate(cues):
+        prefix = f"Câu {index + 1}:"
+        if cue.text == FAILED_TRANSLATION and not any(w.startswith(prefix) for w in warnings):
+            warnings.append(f"{prefix} chưa dịch được; giữ mốc thời gian và bỏ đọc thuyết minh.")
     unknown = sum(c.speaker == "unknown" for c in cues)
     if unknown:
         warnings.append(f"{unknown} câu chưa rõ người nói, đã dùng giọng trung tính.")
@@ -541,7 +617,16 @@ def dub_project(config: dict, report: Report, publish) -> None:
         save_subtitles(workspace, source, duration, cues, memory)
         atomic_text(workspace / "job-settings.json", json.dumps(config, ensure_ascii=False))
         publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
-        repair_narration_text(cues, memory, workspace, source, duration, report)
+        repair_narration_text(
+            cues,
+            memory,
+            workspace,
+            source,
+            duration,
+            report,
+            translation_model=str(config.get("translation_model") or DEFAULT_MODEL),
+            translation_device=str(config.get("translation_device") or DEFAULT_DEVICE),
+        )
         project = workspace / "project.may.json"
     target = project.parent / "narration.wav"
     if target.exists():
@@ -600,7 +685,17 @@ def retranslate_project(config, report, publish):
     memory = load_memory(project)
     workspace = create_workspace(Path(config["output"]), source)
     warnings = []
-    refine_context(cues, memory, workspace, source, duration, report, warnings)
+    refine_context(
+        cues,
+        memory,
+        workspace,
+        source,
+        duration,
+        report,
+        warnings,
+        translation_model=str(config.get("translation_model") or DEFAULT_MODEL),
+        translation_device=str(config.get("translation_device") or DEFAULT_DEVICE),
+    )
     write_quality_report(workspace, cues, memory, warnings)
     publish({"event": "subtitles", "project": str(workspace / "project.may.json")})
     report("Đã dịch theo hồ sơ. Bản mới lưu riêng; có thể tạo lại thuyết minh.", 1)

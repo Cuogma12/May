@@ -6,7 +6,8 @@ import os
 import re
 from pathlib import Path
 
-from .engines import model_dir
+from .engines import configure_storage, model_dir
+from .translation import FAILED_TRANSLATION
 
 DEFAULT_VOICE = "Ngọc Huyền"
 
@@ -16,6 +17,7 @@ def has_untranslated_cjk(text: str) -> bool:
 
 
 def configure_voice_cache() -> None:
+    configure_storage()
     # Call in the owned worker before Whisper/Hugging Face imports cache constants.
     os.environ["HF_HOME"] = str(model_dir() / "vieneu" / "huggingface")
 
@@ -34,6 +36,9 @@ class SingleVoiceNarrator:
         import numpy as np
         import soundfile as sf
 
+        if text == FAILED_TRANSLATION:
+            sf.write(path, np.zeros(480, dtype=np.float32), 48000, subtype="PCM_16")
+            return
         if has_untranslated_cjk(text):
             raise ValueError("Câu còn chữ Trung chưa dịch; cần dịch sang tiếng Việt trước khi đọc.")
         for attempt in range(3):

@@ -20,6 +20,21 @@ Cần Windows 10/11, Python **3.12** (uv có thể tải nếu máy chưa có), 
 
 ## Cách dùng
 
+Nếu một nhóm câu dịch lỗi, app thử lại rồi tách thử từng câu riêng. Câu vẫn lỗi được đánh dấu
+`[Chưa dịch được câu này]` trong sub, giữ lời nguồn và mốc thời gian trong `translation-review.json`,
+đồng thời bỏ đọc thuyết minh câu đó. Các câu sau tiếp tục chạy; báo cáo chất lượng liệt kê câu cần sửa.
+
+### Nơi lưu model và dữ liệu xử lý
+
+Mây đọc vị trí dữ liệu từ `%LOCALAPPDATA%\MayCinema\storage.json` (`root` là đường dẫn tuyệt đối).
+Trên máy này đã chuyển sang `G:\MayCinema`: model trong `models`, file tạm trong `temp`, cache trong
+`cache`, bản xuất mặc định trong `outputs`. Ổ C chỉ cần giữ file cấu hình trỏ đường dẫn nhỏ.
+Launcher cũng đặt cache cài thư viện uv và log trong thư mục dữ liệu đã chọn.
+
+Muốn chuyển model lần sau: **Tùy chọn nâng cao → Chuyển thư mục model…**, chọn thư mục đích trống.
+App sao chép và kiểm tra nội dung từng file trước khi đổi cấu hình, rồi dọn bản model cũ.
+Không thực hiện khi đang dịch video. Nút **Chọn thư mục lưu…** vẫn dùng riêng cho nơi lưu bản xuất.
+
 1. **Mở phim** MP4/MKV/MOV/AVI/WebM. Để ngôn ngữ nguồn ở **Tự nhận diện**.
 2. Giữ **Kèm thuyết minh** nếu muốn có giọng Việt, rồi bấm **Dịch & xuất phim tự động**.
 3. Đợi hoàn tất → **Mở thư mục** để lấy `phim-vietsub.mp4`, `vietsub.srt` và `narration.wav`.

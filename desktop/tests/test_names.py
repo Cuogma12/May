@@ -47,6 +47,15 @@ def test_discovery_does_not_transliterate_dialogue_or_titles_or_guess_unknown_ch
     assert han_viet_name("李\u4dbf") is None
 
 
+def test_discovery_skips_gaming_words_and_common_phrases():
+    glossary = {}
+    learned = seed_names(
+        ["谢甲", "龙之骨", "谢谢你", "谢了", "白给", "羅不開揮", "我叫李明", "苏朝英"],
+        glossary,
+    )
+    assert learned == {"李明": "Lý Minh", "苏朝英": "Tô Triều Anh"}
+
+
 def test_existing_user_glossary_wins_and_limit_is_respected():
     glossary = {"李明": "Tên tôi chọn"}
     assert seed_names(["李明", "苏朝英"], glossary) == {"苏朝英": "Tô Triều Anh"}

@@ -5,6 +5,16 @@ import soundfile as sf
 from may_cinema.core.voice import DEFAULT_VOICE, SingleVoiceNarrator
 
 
+def test_failed_translation_preserves_silence_without_synthesis(tmp_path):
+    from may_cinema.core.translation import FAILED_TRANSLATION
+
+    narrator = object.__new__(SingleVoiceNarrator)
+    path = tmp_path / 'skipped.wav'
+    narrator.speak(FAILED_TRANSLATION, path)
+    samples, rate = sf.read(path)
+    assert rate == 48000 and len(samples) > 0 and not np.any(samples)
+
+
 def test_different_characters_share_preset_without_pitch_changes(tmp_path, monkeypatch):
     import vieneu
 

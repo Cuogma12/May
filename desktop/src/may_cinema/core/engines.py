@@ -17,16 +17,44 @@ ARGOS_URL = "https://argos-net.com/v1/translate-en_vi-1_9.argosmodel"
 
 
 def data_dir() -> Path:
-    root = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "MayCinema"
+    root = bootstrap_dir()
+    settings = root / "storage.json"
+    configured = os.environ.get("MAY_DATA_DIR")
+    if not configured and settings.is_file():
+        configured = json.loads(settings.read_text(encoding="utf-8-sig"))["root"]
+    if configured:
+        root = Path(configured).expanduser()
+        if not root.is_absolute():
+            raise ValueError("Thư mục dữ liệu Mây phải là đường dẫn tuyệt đối.")
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def bootstrap_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "MayCinema"
+
+
+def configure_storage() -> None:
+    import tempfile
+
+    root = data_dir()
+    temp = root / "temp"
+    temp.mkdir(exist_ok=True)
+    os.environ["TEMP"] = os.environ["TMP"] = str(temp)
+    os.environ["TMPDIR"] = str(temp)
+    os.environ["HF_HOME"] = str(model_dir() / "vieneu" / "huggingface")
+    os.environ["HF_HUB_CACHE"] = str(model_dir() / "vieneu" / "huggingface" / "hub")
+    os.environ["XDG_CACHE_HOME"] = str(root / "cache")
+    os.environ["NUMBA_CACHE_DIR"] = str(root / "cache" / "numba")
+    os.environ["MPLCONFIGDIR"] = str(root / "cache" / "matplotlib")
+    tempfile.tempdir = str(temp)
 
 
 def model_dir() -> Path:
     path = data_dir() / "models"
     settings = data_dir() / "model-storage.json"
     if settings.exists():
-        configured = Path(json.loads(settings.read_text(encoding="utf-8"))["root"])
+        configured = Path(json.loads(settings.read_text(encoding="utf-8-sig"))["root"])
         if not configured.is_absolute():
             raise ValueError("Thư mục model phải là đường dẫn tuyệt đối.")
         path = configured

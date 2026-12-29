@@ -18,7 +18,7 @@ dependencies = [
   "vieneu==3.9.0",
   # VieNeu 3.9 uses Tokenizer.encode, removed by tokenizers 1.x.
   "tokenizers>=0.22,<0.23",
-  "llama-cpp-python==0.3.19; sys_platform == 'win32' and python_version == '3.12'",
+  "llama-cpp-python==0.3.38; sys_platform == 'win32' and python_version == '3.12'",
 ]
 
 [project.scripts]
@@ -42,4 +42,4 @@ target-version = "py312"
 select = ["E4", "E7", "E9", "F", "I", "UP"]
 
 [tool.uv.sources]
-llama-cpp-python = { url = "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.19/llama_cpp_python-0.3.19-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32' and python_version == '3.12'" }
+llama-cpp-python = { url = "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38-vulkan/llama_cpp_python-0.3.38-py3-none-win_amd64.whl", marker = "sys_platform == 'win32' and python_version == '3.12'" }

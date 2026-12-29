@@ -162,13 +162,44 @@ def han_viet_name(name: str) -> str | None:
     return " ".join(parts)
 
 
+# Common grammatical/particle/pronoun/action characters that invalidate auto-discovered names.
+NON_NAME_CHARS = set(
+    "的之了呢啊吧呀哦嘛吗哈嘿哎嗯我你他她它们咱不没别很太最真好要"
+    "想能会给谢开開关關过過去来來走打杀死有是在这這那啥什么麼着著说說看做吃拿"
+)
+INTRO_PATTERN = re.compile(r"^(?:我叫|我是|在下叫|在下名叫|我的名字是)\s*")
+
+
+def _is_auto_name(name: str, *, has_intro: bool) -> bool:
+    if not likely_name(name):
+        return False
+    if any(char in NON_NAME_CHARS for char in name):
+        return False
+    if len(name) >= 2 and name[0] == name[1]:
+        return False
+    if has_intro:
+        return True
+    # Without an explicit introduction, reject 2-char words (e.g. 谢甲/白给/石子)
+    # and 4-char non-compound phrases (usually ordinary dialogue or ASR garbles).
+    if name[:2] in COMPOUND:
+        return 3 <= len(name) <= 4
+    return len(name) == 3
+
+
 def seed_names(sources: list[str], glossary: dict[str, str]) -> dict[str, str]:
     learned = {}
     for source in sources:
         # A boundary is required after an introduction; do not consume part of a sentence.
         for part in re.split(r"[，。！？,.!?：:；;\n]", source):
-            name = re.sub(r"^(?:我叫|我是|在下叫|在下名叫|我的名字是)\s*", "", part.strip())
-            if name not in glossary and len(glossary) < 100 and (target := han_viet_name(name)):
+            text = part.strip()
+            has_intro = bool(INTRO_PATTERN.match(text))
+            name = INTRO_PATTERN.sub("", text)
+            if (
+                name not in glossary
+                and len(glossary) < 100
+                and _is_auto_name(name, has_intro=has_intro)
+                and (target := han_viet_name(name))
+            ):
                 glossary[name] = learned[name] = target
     return learned
 

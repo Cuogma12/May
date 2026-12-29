@@ -41,6 +41,11 @@ def main() -> int:
         action = config["action"]
         if action == "generate":
             generate(config, report, emit)
+        elif action == "move_models":
+            from .core.storage import relocate_models
+
+            destination = relocate_models(Path(config["folder"]), report)
+            emit({"event": "models_moved", "path": str(destination)})
         elif action == "douyin_scan":
             from .core.douyin import discover
 
