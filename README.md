@@ -1,5 +1,7 @@
 # Mây Cinema
 
+**Nét Chiến** — game web vẽ quái và đối kháng vật lý nằm trong [`draw-brawl/`](draw-brawl/README.md), dùng giao diện cam / xanh chanh riêng. Mở `Run-NetChien.cmd` hoặc chạy `npm run game:setup` rồi `npm run game` tại root repo. Có đấu máy, hai người cùng bàn phím, lưu quái và xuất PNG. Chi tiết điều khiển/kiểm tra trong README của game.
+
 **Mây Player** nằm riêng trong [`apk-runner/`](apk-runner/README.md): thư viện game, cài APK và chơi
 trong cùng cửa sổ; Android chạy nền. Mở bằng `Run-APK-Runner.cmd` hoặc `npm run apk`.
 

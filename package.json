@@ -2,6 +2,11 @@
   "name": "may-workspace",
   "private": true,
   "scripts": {
+    "game": "npm --prefix draw-brawl run dev",
+    "game:setup": "npm --prefix draw-brawl ci",
+    "game:build": "npm --prefix draw-brawl run build",
+    "game:test": "npm --prefix draw-brawl test",
+    "game:test:e2e": "npm --prefix draw-brawl run test:e2e",
     "apk": "python apk-runner/main.py",
     "apk:test": "python -m unittest discover -s apk-runner/tests -v",
     "desktop": "uv run --project desktop may-cinema",
